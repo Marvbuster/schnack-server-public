@@ -78,7 +78,9 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      DOMAIN: ${DOMAIN:?DOMAIN fehlt — für TLS erforderlich}
+      # Default localhost, damit der lokale Modus (DOMAIN leer, tls-Profil aus)
+      # parsebar bleibt; im tls-Profil setzt install.sh die echte Domain.
+      DOMAIN: ${DOMAIN:-localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

@@ -151,7 +151,7 @@ services:
     depends_on: [app]
     ports: ["80:80", "443:443"]
     environment:
-      DOMAIN: ${DOMAIN:?DOMAIN fehlt}
+      DOMAIN: ${DOMAIN:-localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
