@@ -1,0 +1,90 @@
+# Schnack-Server — Self-Hosting Compose
+# Läuft IDENTISCH lokal und auf dem VPS. Einziger Unterschied: TLS.
+#
+#   Lokal/Dev:   docker compose up -d            → http://localhost:3000
+#   VPS/Prod:    docker compose --profile tls up -d   → https://<deine-domain> (Auto-HTTPS via Caddy)
+#
+# Am einfachsten via Onboarding:  deploy/install.sh  (fragt lokal/Domain ab,
+# generiert Secrets, Medien/Push optional). Migrations + Admin-Bootstrap laufen
+# beim App-Start automatisch.
+
+name: schnack
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: schnack
+      POSTGRES_USER: schnack
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt — siehe .env}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U schnack -d schnack"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    image: ${SCHNACK_IMAGE:-ghcr.io/marvbuster/schnack-server-public:latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Direkt erreichbar (lokal/Dev, oder hinter eigenem Proxy). Bind-Host per
+    # APP_BIND steuerbar: 127.0.0.1 (Default, sicher) oder 0.0.0.0 für LAN-Zugriff.
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgresql://schnack:${POSTGRES_PASSWORD}@db:5432/schnack?schema=public
+      # Öffentlich erreichbare Basis-URL. Lokal: http://localhost:3000, Prod: https://<domain>
+      NEXT_PUBLIC_API_URL: ${PUBLIC_URL:-http://localhost:3000}
+      SOCKET_CORS_ORIGINS: ${PUBLIC_URL:-http://localhost:3000}
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+      # Pflicht-Secrets (install.sh generiert sie)
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET fehlt}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?ADMIN_JWT_SECRET fehlt}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD fehlt}
+      RATE_LIMIT_GENERAL_MAX: ${RATE_LIMIT_GENERAL_MAX:-3000}
+      RATE_LIMIT_AUTH_MAX: ${RATE_LIMIT_AUTH_MAX:-10}
+      # Optional: Medien-Storage (S3-kompatibel) — leer = Medien deaktiviert, Text läuft
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      # Optional: Push (nur mit eigenem App-Build + eigenen Keys; siehe README)
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-}
+      APNS_KEY_BASE64: ${APNS_KEY_BASE64:-}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      FCM_CLIENT_EMAIL: ${FCM_CLIENT_EMAIL:-}
+      FCM_PRIVATE_KEY: ${FCM_PRIVATE_KEY:-}
+
+  # Nur für Produktion mit eigener Domain: docker compose --profile tls up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN fehlt — für TLS erforderlich}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:

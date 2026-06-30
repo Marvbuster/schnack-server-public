@@ -1,0 +1,351 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===========================================
+// ENUMS
+// ===========================================
+
+enum MessageStatus {
+  SENT
+  DELIVERED
+  READ
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VOICE
+  VIDEO
+  DOCUMENT
+  GAME
+}
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+enum GroupRole {
+  ADMIN
+  MEMBER
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+// ===========================================
+// USER & AUTH
+// ===========================================
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  password      String
+  name          String
+  role          UserRole  @default(USER)
+  avatarUrl     String?
+  statusText    String?   @default("Hey, ich benutze Schnack!")
+  lastSeen      DateTime  @default(now())
+  isOnline      Boolean   @default(false)
+  pushToken     String?
+  pushPlatform  String?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  refreshTokens  RefreshToken[]
+  settings       UserSettings?
+  contacts       Contact[]                  @relation("UserContacts")
+  contactOf      Contact[]                  @relation("ContactOfUser")
+  participants   ConversationParticipant[]
+  sentMessages   Message[]
+  receipts       MessageReceipt[]
+  preKeyBundle   PreKeyBundle?
+  oneTimePreKeys OneTimePreKey[]
+  keyBackup      KeyBackup?
+  gamesAsBlack   GameSession[]   @relation("GameBlack")
+  gamesAsWhite   GameSession[]   @relation("GameWhite")
+
+  @@index([email])
+  @@index([isOnline])
+}
+
+model KeyBackup {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  encryptedKey String   @db.Text
+  salt         String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid())
+  userId     String
+  token      String    @unique
+  deviceInfo String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([userId])
+}
+
+model Invite {
+  id        String    @id @default(uuid())
+  code      String    @unique
+  email     String
+  createdBy String
+  expiresAt DateTime
+  usedAt    DateTime?
+  usedBy    String?
+  createdAt DateTime  @default(now())
+
+  @@index([code])
+  @@index([email])
+}
+
+model UserSettings {
+  id                  String  @id @default(uuid())
+  userId              String  @unique
+  showLastSeen        Boolean @default(true)
+  showOnlineStatus    Boolean @default(true)
+  showReadReceipts    Boolean @default(true)
+  notificationSound   Boolean @default(true)
+  notificationPreview Boolean @default(true)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ===========================================
+// E2E ENCRYPTION KEYS
+// ===========================================
+
+model PreKeyBundle {
+  id                 String   @id @default(uuid())
+  userId             String   @unique
+  identityKey        String
+  identitySigningKey String   @default("") // Ed25519 pub (X3DH). "" = Legacy/Pre-X3DH bundle.
+  signedPreKey       String
+  signedPreKeyId     Int
+  signedPreKeySig    String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model OneTimePreKey {
+  id        String   @id @default(uuid())
+  userId    String
+  keyId     Int
+  publicKey String
+  isUsed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, keyId]) // Idempotenz für createMany skipDuplicates
+  @@index([userId, isUsed])
+}
+
+// ===========================================
+// CONTACTS
+// ===========================================
+
+model Contact {
+  id        String   @id @default(uuid())
+  userId    String
+  contactId String
+  nickname  String?
+  isBlocked Boolean  @default(false)
+  isFavorite Boolean @default(false)
+  createdAt DateTime @default(now())
+
+  user    User @relation("UserContacts", fields: [userId], references: [id], onDelete: Cascade)
+  contact User @relation("ContactOfUser", fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, contactId])
+  @@index([userId])
+  @@index([contactId])
+}
+
+// ===========================================
+// CONVERSATIONS
+// ===========================================
+
+model Conversation {
+  id                 String           @id @default(uuid())
+  type               ConversationType @default(DIRECT)
+  name               String?
+  avatarUrl          String?
+  description        String?
+  createdBy          String
+  lastMessageAt      DateTime?
+  lastMessagePreview String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  participants ConversationParticipant[]
+  messages     Message[]
+  gameSessions GameSession[]
+
+  @@index([lastMessageAt])
+  @@index([type])
+}
+
+model ConversationParticipant {
+  id             String    @id @default(uuid())
+  conversationId String
+  userId         String
+  role           GroupRole @default(MEMBER)
+  joinedAt       DateTime  @default(now())
+  leftAt         DateTime?
+  isMuted        Boolean   @default(false)
+  isPinned       Boolean   @default(false)
+  unreadCount    Int       @default(0)
+  lastReadAt     DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId, leftAt])
+  @@index([conversationId])
+}
+
+// ===========================================
+// MESSAGES
+// ===========================================
+
+model Message {
+  id             String      @id @default(uuid())
+  conversationId String
+  senderId       String
+  type           MessageType @default(TEXT)
+  content        String?     @db.Text
+  contentType    String      @default("e2e")
+  senderKeyId    Int?
+  mediaUrl       String?
+  mediaThumbnail String?
+  mediaMimeType  String?
+  mediaSize      Int?
+  mediaFileName  String?
+  mediaDuration  Int?
+  mediaWidth     Int?
+  mediaHeight    Int?
+  replyToId      String?
+  isForwarded    Boolean     @default(false)
+  isEdited       Boolean     @default(false)
+  isDeleted      Boolean     @default(false)
+  deletedAt      DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  conversation Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User            @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  replyTo      Message?        @relation("MessageReplies", fields: [replyToId], references: [id])
+  replies      Message[]       @relation("MessageReplies")
+  receipts     MessageReceipt[]
+  recipients   MessageRecipient[]
+  media        MessageMedia[]
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+  @@index([replyToId])
+}
+
+model MessageRecipient {
+  id          String  @id @default(uuid())
+  messageId   String
+  recipientId String
+  content     String  @db.Text
+  encMediaKey String? @db.Text
+  x3dhHeader  String? @db.Text // Opaker JSON-Blob (X3DH Initial-Message-Header §3.7), nur in Initial-Message gesetzt
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, recipientId])
+  @@index([messageId])
+  @@index([recipientId])
+}
+
+model MessageMedia {
+  id        String   @id @default(uuid())
+  messageId String
+  imageId   String
+  width     Int?
+  height    Int?
+  size      Int?
+  mimeType  String?
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+}
+
+model MessageReceipt {
+  id          String    @id @default(uuid())
+  messageId   String
+  userId      String
+  deliveredAt DateTime?
+  readAt      DateTime?
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([messageId])
+  @@index([userId])
+}
+
+// ===========================================
+// GAMES
+// ===========================================
+
+enum GameSessionStatus {
+  ACTIVE
+  FINISHED
+}
+
+model GameSession {
+  id              String            @id @default(uuid())
+  conversationId  String
+  inviteMessageId String            @unique
+  gameType        String            @default("othello")
+  board           String            @db.Text
+  currentPlayer   String            @default("B")
+  playerBlack     String
+  playerWhite     String
+  status          GameSessionStatus @default(ACTIVE)
+  scoreBlack      Int               @default(2)
+  scoreWhite      Int               @default(2)
+  winner          String?
+  moveCount       Int               @default(0)
+  lastMoveRow     Int?
+  lastMoveCol     Int?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  blackPlayer  User         @relation("GameBlack", fields: [playerBlack], references: [id])
+  whitePlayer  User         @relation("GameWhite", fields: [playerWhite], references: [id])
+
+  @@index([conversationId, status])
+}

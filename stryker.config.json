@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "reporters": ["html", "clear-text", "progress"],
+  "coverageAnalysis": "perTest",
+  "mutate": [
+    "lib/game/**/*.ts",
+    "lib/auth.ts",
+    "proxy.ts",
+    "lib/admin-auth.ts",
+    "lib/presence.ts",
+    "lib/route-utils.ts",
+    "lib/logger.ts",
+    "lib/push/apns.ts",
+    "lib/push/fcm.ts",
+    "lib/upload/s3.ts",
+    "lib/upload/image.ts"
+  ],
+  "thresholds": {
+    "high": 95,
+    "low": 90,
+    "break": 90
+  }
+}

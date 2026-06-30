@@ -1,0 +1,5 @@
+# Automatisches HTTPS (Let's Encrypt) für deine Domain.
+# reverse_proxy leitet inkl. WebSocket-Upgrade an den Schnack-Server weiter.
+{$DOMAIN} {
+	reverse_proxy app:3000
+}

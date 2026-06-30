@@ -1,0 +1,334 @@
+import { createServer } from "node:http";
+import next from "next";
+import { Server } from "socket.io";
+import jwt from "jsonwebtoken";
+import dotenv from "dotenv";
+import { PrismaClient } from "@prisma/client";
+import { createRateLimiter, clientIp } from "./lib/rate-limit.js";
+
+dotenv.config({ path: '.env.local' });
+
+const prisma = new PrismaClient();
+const dev = process.env.NODE_ENV !== "production";
+const hostname = "0.0.0.0";
+const port = parseInt(process.env.PORT || "3000");
+const JWT_SECRET = process.env.JWT_SECRET;
+
+// Reject startup on a weak/placeholder secret — a forgeable JWT_SECRET lets anyone
+// mint user AND admin tokens (server.js socket auth + admin cookies share it).
+const JWT_SECRET_PLACEHOLDER = "generate-with-openssl-rand-base64-64";
+if (!JWT_SECRET || JWT_SECRET.length < 32 || JWT_SECRET === JWT_SECRET_PLACEHOLDER) {
+  console.error(
+    "JWT_SECRET is missing, too short (<32 chars), or still the placeholder. " +
+    "Set a strong secret (openssl rand -base64 64). Exiting."
+  );
+  process.exit(1);
+}
+
+// --- Rate limiting (raw HTTP edge, per client IP) -----------------------------
+// Covers all REST/Next traffic. Socket.io handshakes are handled by socket.io
+// before this gate (deeper socket throttling is P1).
+
+// Radix-10 + NaN/positive guard: a bad env value must fall back to the default,
+// never silently disable the cap (NaN) or self-DoS the limiter (max=NaN -> all 429).
+function intEnv(name, def) {
+  const raw = process.env[name];
+  if (raw === undefined) return def;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : def;
+}
+
+const MAX_REQUEST_BYTES = intEnv("MAX_REQUEST_BYTES", 120 * 1024 * 1024); // 120 MB for JSON/API
+const MAX_UPLOAD_BYTES = intEnv("MAX_UPLOAD_BYTES", 550 * 1024 * 1024);   // /api/upload/* (10×50MB + multipart overhead)
+// General default is generous: legit clients (incl. several behind one NAT, gallery
+// sync) stay under it; a real flood is orders of magnitude higher.
+const generalLimiter = createRateLimiter({ windowMs: 60_000, max: intEnv("RATE_LIMIT_GENERAL_MAX", 3000) });
+const authLimiter = createRateLimiter({ windowMs: 60_000, max: intEnv("RATE_LIMIT_AUTH_MAX", 10) });
+
+// Brute-force-sensitive endpoints get the strict bucket.
+const AUTH_PATHS = new Set([
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/refresh",
+  "/api/admin/login",
+]);
+
+// Socket.io CORS allowlist (native clients send no Origin and are unaffected).
+const socketCorsOrigins = (process.env.SOCKET_CORS_ORIGINS || "http://localhost:3003")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+const app = next({ dev, hostname, port });
+const handler = app.getRequestHandler();
+
+// Raw-edge gate: body-size cap + per-IP rate limiting, in front of Next.
+function gate(req, res) {
+  const pathname = (req.url || "/").split("?")[0];
+
+  // Cheap pre-check: reject oversized bodies before anything buffers them.
+  // NOTE: header-only (chunked/lying Content-Length slips through) — the hard
+  // enforcement is Traefik maxRequestBodyBytes (see hardening task, pre-deploy).
+  const maxBytes = pathname.startsWith("/api/upload/") ? MAX_UPLOAD_BYTES : MAX_REQUEST_BYTES;
+  const contentLength = parseInt(req.headers["content-length"] || "0", 10);
+  if (contentLength > maxBytes) {
+    res.writeHead(413, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Payload zu groß", code: "PAYLOAD_TOO_LARGE" }));
+    return;
+  }
+
+  // Health must never be throttled (Coolify liveness probe).
+  if (pathname !== "/api/health") {
+    const ip = clientIp(req);
+    const limiter = AUTH_PATHS.has(pathname) ? authLimiter : generalLimiter;
+    const result = limiter.take(ip);
+    if (!result.allowed) {
+      res.writeHead(429, {
+        "Content-Type": "application/json",
+        "Retry-After": String(Math.ceil(result.retryAfterMs / 1000)),
+      });
+      res.end(JSON.stringify({ error: "Zu viele Anfragen. Bitte später erneut.", code: "RATE_LIMITED" }));
+      return;
+    }
+  }
+
+  return handler(req, res);
+}
+
+app.prepare().then(() => {
+  const httpServer = createServer(gate);
+
+  const io = new Server(httpServer, {
+    path: '/socket.io/',
+    cors: {
+      origin: socketCorsOrigins,
+      methods: ['GET', 'POST'],
+      credentials: true
+    },
+    transports: ['websocket', 'polling']
+  });
+
+  // Global reference for emitting from API routes
+  global.io = io;
+
+  // Auth middleware — verify JWT from handshake
+  io.use((socket, next) => {
+    try {
+      const token = socket.handshake.auth?.token
+        || socket.handshake.query?.token
+        || socket.handshake.headers?.authorization?.replace('Bearer ', '');
+      if (!token) {
+        return next(new Error('Authentication required'));
+      }
+
+      const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+      socket.data.userId = decoded.userId;
+      socket.data.email = decoded.email;
+      next();
+    } catch (err) {
+      next(new Error('Invalid token'));
+    }
+  });
+
+  // User name cache for readable logs
+  const userNames = new Map();
+  async function resolveUser(id) {
+    if (userNames.has(id)) return userNames.get(id);
+    try {
+      const u = await prisma.user.findUnique({ where: { id }, select: { name: true } });
+      if (u) { userNames.set(id, u.name); return u.name; }
+    } catch {}
+    return id.slice(0, 8);
+  }
+  function slog(tag, msg) {
+    const ts = new Date().toISOString().slice(11, 23);
+    console.log(`\x1b[2m${ts}\x1b[0m \x1b[36m[${tag}]\x1b[0m ${msg}`);
+  }
+
+  // Connection handler
+  io.on("connection", async (socket) => {
+    const userId = socket.data.userId;
+    const name = await resolveUser(userId);
+    slog('SOCKET', `Connected: ${name} (${userId.slice(0, 8)})`);
+
+    // Join user-specific room
+    socket.join(`user:${userId}`);
+
+    // Set online in DB
+    prisma.user.update({
+      where: { id: userId },
+      data: { isOnline: true, lastSeen: new Date() },
+    }).catch(() => {});
+
+    // Broadcast online status
+    socket.broadcast.emit('user:online', {
+      userId,
+      lastSeen: new Date().toISOString()
+    });
+
+    // --- Presence (Foreground/Background) ---
+    socket.on('user:presence', async (data) => {
+      const online = !!data?.online;
+      try {
+        await prisma.user.update({
+          where: { id: userId },
+          data: { isOnline: online, lastSeen: new Date() },
+        });
+      } catch {}
+      socket.broadcast.emit(online ? 'user:online' : 'user:offline', {
+        userId,
+        lastSeen: new Date().toISOString()
+      });
+    });
+
+    // --- Conversation rooms ---
+    socket.on('conversation:join', (conversationId) => {
+      socket.join(`conversation:${conversationId}`);
+    });
+
+    socket.on('conversation:leave', (conversationId) => {
+      socket.leave(`conversation:${conversationId}`);
+    });
+
+    // --- Messages (E2E: server only relays ciphertext) ---
+    socket.on('message:send', (data) => {
+      const message = {
+        ...data,
+        senderId: userId,
+        createdAt: new Date().toISOString()
+      };
+
+      // Broadcast to conversation room (excluding sender)
+      socket.to(`conversation:${data.conversationId}`).emit('message:new', message);
+
+      // Confirm to sender
+      socket.emit('message:sent', {
+        tempId: data.tempId,
+        messageId: data.messageId,
+        createdAt: message.createdAt
+      });
+    });
+
+    // --- Delivery Confirmation ---
+    socket.on('message:delivered', async (data) => {
+      const { messageId, conversationId } = data;
+      if (!messageId) return;
+
+      try {
+        const now = new Date();
+
+        await prisma.messageReceipt.updateMany({
+          where: { messageId, userId, deliveredAt: null },
+          data: { deliveredAt: now },
+        });
+
+        // Sender benachrichtigen
+        const msg = await prisma.message.findUnique({ where: { id: messageId }, select: { senderId: true } });
+        if (msg) {
+          io.to(`user:${msg.senderId}`).emit('message:delivered-ack', {
+            messageId,
+            conversationId,
+            userId,
+            deliveredAt: now.toISOString(),
+          });
+        }
+      } catch (err) {
+        console.error('[Socket] Delivery update error:', err);
+      }
+    });
+
+    socket.on('message:read', async (data) => {
+      const { conversationId } = data;
+      const now = new Date();
+
+      try {
+        // unreadCount zurücksetzen
+        await prisma.conversationParticipant.updateMany({
+          where: { conversationId, userId },
+          data: { unreadCount: 0, lastReadAt: now },
+        });
+
+        // Receipts als gelesen markieren
+        await prisma.messageReceipt.updateMany({
+          where: { userId, readAt: null, message: { conversationId } },
+          data: { readAt: now, deliveredAt: now },
+        });
+      } catch (err) {
+        console.error('[Socket] Read update error:', err);
+      }
+
+      // Alle in der Conversation benachrichtigen
+      io.to(`conversation:${conversationId}`).emit('message:read-ack', {
+        conversationId,
+        userId,
+        readAt: now.toISOString(),
+      });
+    });
+
+    socket.on('message:edit', (data) => {
+      socket.to(`conversation:${data.conversationId}`).emit('message:edited', {
+        messageId: data.messageId,
+        content: data.content,
+        editedAt: new Date().toISOString()
+      });
+    });
+
+    socket.on('message:delete', (data) => {
+      socket.to(`conversation:${data.conversationId}`).emit('message:deleted', {
+        messageId: data.messageId,
+        conversationId: data.conversationId
+      });
+    });
+
+    // --- Heartbeat (Client sendet alle 60s) ---
+    socket.on('heartbeat', () => {
+      prisma.user.update({
+        where: { id: userId },
+        data: { lastSeen: new Date() },
+      }).catch(() => {});
+    });
+
+    // --- Typing ---
+    socket.on('typing:start', (data) => {
+      socket.to(`conversation:${data.conversationId}`).emit('typing:update', {
+        conversationId: data.conversationId,
+        userId,
+        isTyping: true
+      });
+    });
+
+    socket.on('typing:stop', (data) => {
+      socket.to(`conversation:${data.conversationId}`).emit('typing:update', {
+        conversationId: data.conversationId,
+        userId,
+        isTyping: false
+      });
+    });
+
+    // Game Moves gehen jetzt über REST (/api/games/{conversationId}/move)
+    // Server emittiert game:update aus dem Move-Endpoint
+
+    // --- Disconnect ---
+    socket.on('disconnect', async (reason) => {
+      slog('SOCKET', `Disconnected: ${name} (${reason})`);
+      try {
+        await prisma.user.update({
+          where: { id: userId },
+          data: { isOnline: false, lastSeen: new Date() },
+        });
+      } catch (err) {
+        slog('ERROR', `Failed to set ${name} offline: ${err.message}`);
+      }
+      socket.broadcast.emit('user:offline', {
+        userId,
+        lastSeen: new Date().toISOString()
+      });
+    });
+  });
+
+  httpServer.listen(port, hostname, async () => {
+    // Reset all users to offline on server start (stale state from previous run)
+    await prisma.user.updateMany({ data: { isOnline: false } });
+    console.log(`Schnack server ready on http://${hostname}:${port}`);
+  });
+});

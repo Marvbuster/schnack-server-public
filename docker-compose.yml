@@ -1,0 +1,24 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: schnack_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: schnack
+      POSTGRES_USER: schnack_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdev}
+      TZ: 'Europe/Berlin'
+    ports:
+      # Nur an localhost binden — DB nie direkt aus dem Netz erreichbar.
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - schnack_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U schnack_admin -d schnack"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  schnack_postgres_data:
+    driver: local

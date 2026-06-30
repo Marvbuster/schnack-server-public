@@ -1,0 +1,47 @@
+// Idempotenter Admin-Bootstrap — läuft beim Container-Start (nach migrate deploy).
+// Legt den Admin aus ADMIN_EMAIL/ADMIN_PASSWORD an, falls er fehlt. Überschreibt
+// NIE das Passwort eines bestehenden Admins (stellt nur die ADMIN-Rolle sicher),
+// damit Re-Deploys ein per UI geändertes Passwort nicht zurücksetzen.
+// Plain CommonJS + nur Prod-Dependencies (@prisma/client, bcryptjs) — kein tsx nötig.
+const { PrismaClient } = require('@prisma/client');
+const bcrypt = require('bcryptjs');
+
+async function main() {
+  const email = process.env.ADMIN_EMAIL;
+  const password = process.env.ADMIN_PASSWORD;
+  if (!email || !password) {
+    console.log('[bootstrap-admin] ADMIN_EMAIL/ADMIN_PASSWORD nicht gesetzt — übersprungen.');
+    return;
+  }
+
+  const prisma = new PrismaClient();
+  try {
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      if (existing.role !== 'ADMIN') {
+        await prisma.user.update({ where: { email }, data: { role: 'ADMIN' } });
+        console.log(`[bootstrap-admin] Nutzer zu ADMIN befördert: ${email}`);
+      } else {
+        console.log(`[bootstrap-admin] Admin existiert bereits: ${email}`);
+      }
+    } else {
+      await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(password, 12),
+          name: 'Admin',
+          role: 'ADMIN',
+          settings: { create: {} },
+        },
+      });
+      console.log(`[bootstrap-admin] Admin angelegt: ${email}`);
+    }
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+// Bewusst immer exit 0: ein Bootstrap-Problem darf den Server-Start nicht blockieren.
+main()
+  .catch((e) => console.error('[bootstrap-admin] Fehler (Server startet trotzdem):', e.message))
+  .finally(() => process.exit(0));

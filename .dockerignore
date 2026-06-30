@@ -1,0 +1,15 @@
+node_modules
+.next
+.git
+.DS_Store
+*.md
+.env
+.env.local
+.env.*.local
+*.p8
+AuthKey_*.p8
+__tests__
+coverage
+.idea
+.vscode
+.claude
