@@ -389,6 +389,26 @@ describe('POST /api/auth/login', () => {
     );
   });
 
+  it('normalizes email (uppercase + whitespace) before lookup — case-insensitive login', async () => {
+    // Regression: Android-Tastatur schickte `Anner@test.de` → case-sensitive findUnique → 401,
+    // während iOS (lowercase) ging. E-Mail muss server-seitig normalisiert werden.
+    const user = await makeStoredUser('Password1');
+    prismaMock.user.findUnique.mockResolvedValue(user);
+    prismaMock.user.update.mockResolvedValue({});
+    prismaMock.refreshToken.create.mockResolvedValue({});
+
+    const res = await loginPOST(
+      makeRequest('/api/auth/login', {
+        method: 'POST',
+        body: { email: '  A@B.DE  ', password: 'Password1' },
+      }),
+    );
+    expect(res.status).toBe(200);
+    // findUnique wurde mit der normalisierten (getrimmt + lowercase) Adresse aufgerufen.
+    const findArg = prismaMock.user.findUnique.mock.calls[0][0];
+    expect(findArg.where).toEqual({ email: 'a@b.de' });
+  });
+
   it('500 when prisma.user.update throws — masked message', async () => {
     const user = await makeStoredUser('Password1');
     prismaMock.user.findUnique.mockResolvedValue(user);

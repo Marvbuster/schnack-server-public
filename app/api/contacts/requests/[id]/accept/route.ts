@@ -1,0 +1,67 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/lib/prisma';
+import { getAuthFromRequest } from '@/lib/auth';
+import { handleRouteError } from '@/lib/route-utils';
+import { USER_MINI_SELECT, mapContactEntry, type UserMini } from '@/lib/contacts';
+
+// POST: Accept an incoming friend request.
+//   [id] must be a PENDING row whose target (contactId) is me.
+//   Creates the mirror row {userId: me, contactId: requester, ACCEPTED} and sets
+//   the original row to ACCEPTED (two-row mirror), then notifies the requester.
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const auth = getAuthFromRequest(request);
+  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  try {
+    const { id } = await params;
+
+    const pending = await prisma.contact.findFirst({
+      where: { id, contactId: auth.userId, status: 'PENDING' },
+      include: { user: { select: USER_MINI_SELECT } }, // the requester
+    });
+
+    if (!pending) {
+      return NextResponse.json({ error: 'Anfrage nicht gefunden' }, { status: 404 });
+    }
+
+    const requester = pending.user as UserMini;
+
+    // Mirror row in my direction + flip the original to ACCEPTED (atomic).
+    const [, mine] = await prisma.$transaction([
+      prisma.contact.update({
+        where: { id: pending.id },
+        data: { status: 'ACCEPTED' },
+      }),
+      prisma.contact.upsert({
+        where: {
+          userId_contactId: { userId: auth.userId, contactId: pending.userId },
+        },
+        update: { status: 'ACCEPTED' },
+        create: { userId: auth.userId, contactId: pending.userId, status: 'ACCEPTED' },
+      }),
+    ]);
+
+    // Notify the requester that their contact (= me) is now accepted.
+    const io = (globalThis as any).io;
+    if (io) {
+      const me = await prisma.user.findUnique({
+        where: { id: auth.userId },
+        select: USER_MINI_SELECT,
+      });
+      if (me) {
+        io.to(`user:${pending.userId}`).emit('contact:accepted', {
+          id: pending.id,
+          contactId: auth.userId,
+          user: me,
+        });
+      }
+    }
+
+    return NextResponse.json({ data: mapContactEntry(mine, requester) });
+  } catch (err) {
+    return handleRouteError(err, 'Anfrage konnte nicht angenommen werden');
+  }
+}

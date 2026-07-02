@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { checkGroupRole, rankOf } from '@/lib/group-permissions';
 
 // DELETE: Remove member from group
 export async function DELETE(
@@ -20,12 +21,10 @@ export async function DELETE(
       return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
     }
 
-    const requester = await prisma.conversationParticipant.findUnique({
-      where: { conversationId_userId: { conversationId, userId: auth.userId } },
-    });
-
-    if (!requester || requester.leftAt || requester.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Nur Admins können Mitglieder entfernen' }, { status: 403 });
+    // Permission: Admin ODER Moderator dürfen entfernen
+    const perm = await checkGroupRole(conversationId, auth.userId, 'MODERATOR');
+    if (!perm.ok) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
     }
 
     if (targetUserId === auth.userId) {
@@ -39,6 +38,12 @@ export async function DELETE(
 
     if (!target || target.leftAt) {
       return NextResponse.json({ error: 'Nutzer ist kein Mitglied' }, { status: 404 });
+    }
+
+    // Ziel-Rang-Guard: nur Mitglieder mit STRIKT niedrigerem Rang entfernbar
+    // (Moderator → nur MEMBER; Admin → MEMBER+MODERATOR; ein ADMIN ist nie entfernbar).
+    if (rankOf(perm.role) <= rankOf(target.role)) {
+      return NextResponse.json({ error: 'Keine Berechtigung für dieses Mitglied' }, { status: 403 });
     }
 
     await prisma.conversationParticipant.update({
@@ -87,16 +92,14 @@ export async function PATCH(
     const { id: conversationId, uid: targetUserId } = await params;
     const { role } = await request.json();
 
-    if (!['ADMIN', 'MEMBER'].includes(role)) {
-      return NextResponse.json({ error: 'Rolle muss ADMIN oder MEMBER sein' }, { status: 400 });
+    if (!['ADMIN', 'MODERATOR', 'MEMBER'].includes(role)) {
+      return NextResponse.json({ error: 'Rolle muss ADMIN, MODERATOR oder MEMBER sein' }, { status: 400 });
     }
 
-    const requester = await prisma.conversationParticipant.findUnique({
-      where: { conversationId_userId: { conversationId, userId: auth.userId } },
-    });
-
-    if (!requester || requester.leftAt || requester.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Nur Admins können Rollen ändern' }, { status: 403 });
+    // Rollen vergeben/ändern (inkl. Moderator ernennen/absetzen) darf NUR ein Admin.
+    const perm = await checkGroupRole(conversationId, auth.userId, 'ADMIN');
+    if (!perm.ok) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
     }
 
     const target = await prisma.conversationParticipant.findUnique({
@@ -105,6 +108,26 @@ export async function PATCH(
 
     if (!target || target.leftAt) {
       return NextResponse.json({ error: 'Nutzer ist kein Mitglied' }, { status: 404 });
+    }
+
+    // Gründer-Schutz: der Gruppen-Gründer bleibt IMMER Admin — auch ein Admin kann ihn
+    // nicht degradieren. Die Rolle verliert er nur über /leave (und nur mit weiterem Admin).
+    const conv = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { createdBy: true },
+    });
+    if (conv?.createdBy === targetUserId && role !== 'ADMIN') {
+      return NextResponse.json({ error: 'Der Gründer bleibt Admin' }, { status: 403 });
+    }
+
+    // Letzter-Admin-Schutz: einen ADMIN nicht degradieren, wenn er der einzige ist.
+    if (target.role === 'ADMIN' && role !== 'ADMIN') {
+      const adminCount = await prisma.conversationParticipant.count({
+        where: { conversationId, leftAt: null, role: 'ADMIN' },
+      });
+      if (adminCount <= 1) {
+        return NextResponse.json({ error: 'Mindestens ein Admin erforderlich' }, { status: 400 });
+      }
     }
 
     await prisma.conversationParticipant.update({
@@ -117,12 +140,13 @@ export async function PATCH(
       select: { name: true },
     });
 
+    const roleLabel = role === 'ADMIN' ? 'Admin' : role === 'MODERATOR' ? 'Moderator' : 'Mitglied';
     await prisma.message.create({
       data: {
         conversationId,
         senderId: auth.userId,
         type: 'TEXT',
-        content: `${targetUser?.name} ist jetzt ${role === 'ADMIN' ? 'Admin' : 'Mitglied'}`,
+        content: `${targetUser?.name} ist jetzt ${roleLabel}`,
         contentType: 'system',
       },
     });

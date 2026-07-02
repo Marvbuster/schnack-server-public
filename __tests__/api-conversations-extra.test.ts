@@ -25,11 +25,14 @@ const { prismaMock } = vi.hoisted(() => {
         findFirst: fn(),
         findUnique: fn(),
         create: fn(),
+        delete: fn(),
       },
       conversationParticipant: {
         findUnique: fn(),
         findMany: fn(),
         update: fn(),
+        count: fn(),
+        create: fn(),
       },
       user: {
         findMany: fn(),
@@ -52,10 +55,12 @@ vi.spyOn(console, 'error').mockImplementation(() => {});
 import { POST as createDirect, GET as listConversations } from '@/app/api/conversations/route';
 import { POST as createGroup } from '@/app/api/conversations/group/route';
 import { GET as getMedia } from '@/app/api/conversations/[id]/media/route';
+import { POST as addMembers } from '@/app/api/conversations/[id]/members/route';
 import {
   DELETE as removeMember,
   PATCH as changeRole,
 } from '@/app/api/conversations/[id]/members/[uid]/route';
+import { DELETE as deleteGroup } from '@/app/api/conversations/[id]/route';
 import { POST as leaveGroup } from '@/app/api/conversations/[id]/leave/route';
 
 import {
@@ -553,12 +558,12 @@ describe('DELETE /api/conversations/[id]/members/[uid]', () => {
     expect(await res.json()).toEqual({ error: 'Gruppe nicht gefunden' });
   });
 
-  it('403 when requester is not an ADMIN', async () => {
+  it('403 when requester is below MODERATOR (plain MEMBER)', async () => {
     prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
     prismaMock.conversationParticipant.findUnique.mockResolvedValue({ role: 'MEMBER', leftAt: null });
     const res = await removeMember(reqDel(), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Nur Admins können Mitglieder entfernen' });
+    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für diese Aktion' });
   });
 
   it('400 when an admin targets themselves (use /leave)', async () => {
@@ -664,17 +669,17 @@ describe('PATCH /api/conversations/[id]/members/[uid] (role)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('400 when role is not ADMIN or MEMBER (whitelist)', async () => {
+  it('400 when role is not in the whitelist', async () => {
     const res = await changeRole(reqPatch('SUPERUSER'), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Rolle muss ADMIN oder MEMBER sein' });
+    expect(await res.json()).toEqual({ error: 'Rolle muss ADMIN, MODERATOR oder MEMBER sein' });
   });
 
-  it('403 when requester is not ADMIN', async () => {
-    prismaMock.conversationParticipant.findUnique.mockResolvedValue({ role: 'MEMBER', leftAt: null });
+  it('403 when requester is not ADMIN (Moderator darf KEINE Rollen ändern)', async () => {
+    prismaMock.conversationParticipant.findUnique.mockResolvedValue({ role: 'MODERATOR', leftAt: null });
     const res = await changeRole(reqPatch('ADMIN'), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Nur Admins können Rollen ändern' });
+    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für diese Aktion' });
   });
 
   it('404 when target is not a member', async () => {
@@ -684,6 +689,21 @@ describe('PATCH /api/conversations/[id]/members/[uid] (role)', () => {
     const res = await changeRole(reqPatch('ADMIN'), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: 'Nutzer ist kein Mitglied' });
+  });
+
+  it('400 when demoting the LAST admin (Nicht-Gründer) — Letzter-Admin-Schutz', async () => {
+    prismaMock.conversationParticipant.findUnique
+      .mockResolvedValueOnce({ role: 'ADMIN', leftAt: null }) // requester
+      .mockResolvedValueOnce({ id: 'part-u2', role: 'ADMIN', leftAt: null }); // target = einziger Admin
+    // Ziel ist NICHT der Gründer → der Gründer-Guard (403) greift nicht,
+    // der Letzter-Admin-Guard (400) muss feuern.
+    prismaMock.conversation.findUnique.mockResolvedValue({ createdBy: 'jemand-anderes' });
+    prismaMock.conversationParticipant.count.mockResolvedValue(1);
+
+    const res = await changeRole(reqPatch('MEMBER'), params({ id: 'g1', uid: 'u2' }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Mindestens ein Admin erforderlich' });
+    expect(prismaMock.conversationParticipant.update).not.toHaveBeenCalled();
   });
 
   it('promotes member to ADMIN: updates role, system msg, emits admin-changed', async () => {
@@ -797,7 +817,10 @@ describe('POST /api/conversations/[id]/leave', () => {
     prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
     prismaMock.conversationParticipant.findUnique.mockResolvedValue({ id: 'p-me', role: 'ADMIN', leftAt: null });
     prismaMock.conversationParticipant.update.mockResolvedValue({});
-    prismaMock.conversationParticipant.findMany.mockResolvedValue([{ id: 'p-next' }]);
+    prismaMock.conversationParticipant.count.mockResolvedValue(0); // kein weiterer Admin → Nachfolger befördern
+    prismaMock.conversationParticipant.findMany
+      .mockResolvedValueOnce([])                   // keine Moderatoren
+      .mockResolvedValueOnce([{ id: 'p-next' }]);  // ältestes Mitglied (Fallback)
     prismaMock.user.findUnique.mockResolvedValue({ name: 'Me' });
     prismaMock.message.create.mockResolvedValue({});
 
@@ -824,7 +847,8 @@ describe('POST /api/conversations/[id]/leave', () => {
     prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
     prismaMock.conversationParticipant.findUnique.mockResolvedValue({ id: 'p-me', role: 'ADMIN', leftAt: null });
     prismaMock.conversationParticipant.update.mockResolvedValue({});
-    prismaMock.conversationParticipant.findMany.mockResolvedValue([]); // nobody left
+    prismaMock.conversationParticipant.count.mockResolvedValue(0); // kein weiterer Admin
+    prismaMock.conversationParticipant.findMany.mockResolvedValue([]); // keine Moderatoren/Mitglieder
     prismaMock.user.findUnique.mockResolvedValue({ name: 'Me' });
     prismaMock.message.create.mockResolvedValue({});
 
@@ -854,5 +878,193 @@ describe('POST /api/conversations/[id]/leave', () => {
     const res = await leaveGroup(reqLeave(), params({ id: 'g1' }));
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Gruppe konnte nicht verlassen werden' });
+  });
+});
+
+// ===========================================================================
+// POST /api/conversations/[id]/members  (add — ≥ MODERATOR, userIds + emails)
+// ===========================================================================
+describe('POST /api/conversations/[id]/members (add)', () => {
+  let io: IoSpy;
+  beforeEach(() => { io = installIoSpy(); });
+  afterEach(() => io.restore());
+
+  const reqAdd = (body: unknown) =>
+    authedRequest('/api/conversations/g1/members', ME, { method: 'POST', body });
+
+  it('400 when neither userIds nor emails given', async () => {
+    const res = await addMembers(reqAdd({}), params({ id: 'g1' }));
+    expect(res.status).toBe(400);
+  });
+
+  it('403 when requester is a plain MEMBER', async () => {
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
+    prismaMock.conversationParticipant.findUnique.mockResolvedValue({ role: 'MEMBER', leftAt: null });
+    const res = await addMembers(reqAdd({ userIds: ['u2'] }), params({ id: 'g1' }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für diese Aktion' });
+  });
+
+  it('MODERATOR adds a member by userId → role MEMBER, emits member-added', async () => {
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
+    prismaMock.conversationParticipant.findUnique
+      .mockResolvedValueOnce({ role: 'MODERATOR', leftAt: null }) // requester
+      .mockResolvedValueOnce(null);                               // target u2 not yet member
+    prismaMock.conversationParticipant.create.mockResolvedValue({});
+    prismaMock.user.findMany.mockResolvedValue([{ name: 'Bob' }]);
+    prismaMock.message.create.mockResolvedValue({});
+
+    const res = await addMembers(reqAdd({ userIds: ['u2'] }), params({ id: 'g1' }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ data: { added: 1, addedUserIds: ['u2'], alreadyMembers: [], notFound: [] } });
+    expect(prismaMock.conversationParticipant.create.mock.calls[0][0].data).toMatchObject({ conversationId: 'g1', userId: 'u2', role: 'MEMBER' });
+    expect(io.emittedTo('user:u2')).toContainEqual({
+      room: 'user:u2', event: 'group:member-added',
+      payload: { conversationId: 'g1', userId: 'u2', addedBy: ME },
+    });
+  });
+
+  it('add by email: resolves existing user, unknown email → notFound', async () => {
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
+    prismaMock.conversationParticipant.findUnique
+      .mockResolvedValueOnce({ role: 'ADMIN', leftAt: null }) // requester
+      .mockResolvedValueOnce(null);                           // existing u3
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ id: 'u3' })  // known@x.de
+      .mockResolvedValueOnce(null);         // nope@x.de
+    prismaMock.conversationParticipant.create.mockResolvedValue({});
+    prismaMock.user.findMany.mockResolvedValue([{ name: 'Eve' }]);
+    prismaMock.message.create.mockResolvedValue({});
+
+    const res = await addMembers(reqAdd({ emails: ['known@x.de', 'nope@x.de'] }), params({ id: 'g1' }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.addedUserIds).toEqual(['u3']);
+    expect(body.data.notFound).toEqual(['nope@x.de']);
+  });
+});
+
+// ===========================================================================
+// Rang-Guard entfernen / Promote zu MODERATOR / Letzter-Admin / Gruppe löschen
+// ===========================================================================
+describe('Gruppen-Rollen: Rang-Guard, Moderator, Löschen', () => {
+  let io: IoSpy;
+  beforeEach(() => { io = installIoSpy(); });
+  afterEach(() => io.restore());
+
+  const reqDel = () => authedRequest('/api/conversations/g1/members/u2', ME, { method: 'DELETE' });
+  const reqPatch = (role: string) => authedRequest('/api/conversations/g1/members/u2', ME, { method: 'PATCH', body: { role } });
+  const reqDelGroup = () => authedRequest('/api/conversations/g1', ME, { method: 'DELETE' });
+
+  it('DELETE: MODERATOR darf einen MEMBER entfernen', async () => {
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
+    prismaMock.conversationParticipant.findUnique
+      .mockResolvedValueOnce({ role: 'MODERATOR', leftAt: null })
+      .mockResolvedValueOnce({ id: 'pt', role: 'MEMBER', leftAt: null });
+    prismaMock.conversationParticipant.update.mockResolvedValue({});
+    prismaMock.user.findUnique.mockResolvedValue({ name: 'Bob' });
+    prismaMock.message.create.mockResolvedValue({});
+    const res = await removeMember(reqDel(), params({ id: 'g1', uid: 'u2' }));
+    expect(res.status).toBe(200);
+  });
+
+  it('DELETE: MODERATOR darf KEINEN MODERATOR entfernen (Rang-Guard)', async () => {
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
+    prismaMock.conversationParticipant.findUnique
+      .mockResolvedValueOnce({ role: 'MODERATOR', leftAt: null })
+      .mockResolvedValueOnce({ id: 'pt', role: 'MODERATOR', leftAt: null });
+    const res = await removeMember(reqDel(), params({ id: 'g1', uid: 'u2' }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für dieses Mitglied' });
+  });
+
+  it('PATCH: ADMIN befördert MEMBER zu MODERATOR (System-Msg + Event)', async () => {
+    prismaMock.conversationParticipant.findUnique
+      .mockResolvedValueOnce({ role: 'ADMIN', leftAt: null })
+      .mockResolvedValueOnce({ id: 'pt', role: 'MEMBER', leftAt: null });
+    prismaMock.conversationParticipant.update.mockResolvedValue({});
+    prismaMock.user.findUnique.mockResolvedValue({ name: 'Bob' });
+    prismaMock.message.create.mockResolvedValue({});
+    const res = await changeRole(reqPatch('MODERATOR'), params({ id: 'g1', uid: 'u2' }));
+    expect(res.status).toBe(200);
+    expect(prismaMock.message.create.mock.calls[0][0].data.content).toBe('Bob ist jetzt Moderator');
+    expect(io.emittedTo('conversation:g1')).toContainEqual({
+      room: 'conversation:g1', event: 'group:admin-changed',
+      payload: { conversationId: 'g1', userId: 'u2', role: 'MODERATOR' },
+    });
+  });
+
+  it('PATCH: letzter ADMIN kann nicht degradiert werden', async () => {
+    prismaMock.conversationParticipant.findUnique
+      .mockResolvedValueOnce({ role: 'ADMIN', leftAt: null })
+      .mockResolvedValueOnce({ id: 'pt', role: 'ADMIN', leftAt: null });
+    prismaMock.conversationParticipant.count.mockResolvedValue(1);
+    const res = await changeRole(reqPatch('MEMBER'), params({ id: 'g1', uid: 'u2' }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Mindestens ein Admin erforderlich' });
+  });
+
+  it('DELETE group: ADMIN löscht (Cascade) + group:deleted an alle Ex-Mitglieder', async () => {
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
+    prismaMock.conversationParticipant.findUnique.mockResolvedValue({ role: 'ADMIN', leftAt: null });
+    prismaMock.conversationParticipant.findMany.mockResolvedValue([{ userId: 'u2' }, { userId: ME }]);
+    prismaMock.conversation.delete.mockResolvedValue({});
+    const res = await deleteGroup(reqDelGroup(), params({ id: 'g1' }));
+    expect(res.status).toBe(200);
+    expect(prismaMock.conversation.delete.mock.calls[0][0]).toEqual({ where: { id: 'g1' } });
+    expect(io.emittedTo('conversation:g1')).toContainEqual({ room: 'conversation:g1', event: 'group:deleted', payload: { conversationId: 'g1' } });
+    expect(io.emittedTo('user:u2')).toContainEqual({ room: 'user:u2', event: 'group:deleted', payload: { conversationId: 'g1' } });
+  });
+
+  it('DELETE group: MODERATOR darf NICHT löschen', async () => {
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
+    prismaMock.conversationParticipant.findUnique.mockResolvedValue({ role: 'MODERATOR', leftAt: null });
+    const res = await deleteGroup(reqDelGroup(), params({ id: 'g1' }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für diese Aktion' });
+  });
+});
+
+// ===========================================================================
+// Gründer-Schutz: createdBy bleibt immer Admin; Leave nur mit weiterem Admin
+// ===========================================================================
+describe('Gründer-Schutz (Conversation.createdBy)', () => {
+  let io: IoSpy;
+  beforeEach(() => { io = installIoSpy(); });
+  afterEach(() => io.restore());
+
+  it('PATCH: der Gründer kann NICHT degradiert werden (auch nicht von einem Admin)', async () => {
+    prismaMock.conversationParticipant.findUnique
+      .mockResolvedValueOnce({ role: 'ADMIN', leftAt: null })             // requester
+      .mockResolvedValueOnce({ id: 'pt', role: 'ADMIN', leftAt: null });  // target = Gründer
+    prismaMock.conversation.findUnique.mockResolvedValue({ createdBy: 'u2' }); // u2 = Gründer = Ziel
+    const res = await changeRole(
+      authedRequest('/api/conversations/g1/members/u2', ME, { method: 'PATCH', body: { role: 'MEMBER' } }),
+      params({ id: 'g1', uid: 'u2' }),
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'Der Gründer bleibt Admin' });
+  });
+
+  it('LEAVE: Gründer als EINZIGER Admin → blockiert (400, nicht als verlassen markiert)', async () => {
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP', createdBy: ME });
+    prismaMock.conversationParticipant.findUnique.mockResolvedValue({ id: 'p-me', role: 'ADMIN', leftAt: null });
+    prismaMock.conversationParticipant.count.mockResolvedValue(0); // kein weiterer Admin
+    const res = await leaveGroup(authedRequest('/api/conversations/g1/leave', ME, { method: 'POST' }), params({ id: 'g1' }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Bestimme zuerst einen anderen Admin, bevor du die Gruppe verlässt.' });
+    expect(prismaMock.conversationParticipant.update).not.toHaveBeenCalled();
+  });
+
+  it('LEAVE: Gründer darf gehen, wenn ein weiterer Admin existiert (200)', async () => {
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP', createdBy: ME });
+    prismaMock.conversationParticipant.findUnique.mockResolvedValue({ id: 'p-me', role: 'ADMIN', leftAt: null });
+    prismaMock.conversationParticipant.count.mockResolvedValue(1); // ein weiterer Admin
+    prismaMock.conversationParticipant.update.mockResolvedValue({});
+    prismaMock.conversationParticipant.findMany.mockResolvedValue([]);
+    prismaMock.user.findUnique.mockResolvedValue({ name: 'Me' });
+    prismaMock.message.create.mockResolvedValue({});
+    const res = await leaveGroup(authedRequest('/api/conversations/g1/leave', ME, { method: 'POST' }), params({ id: 'g1' }));
+    expect(res.status).toBe(200);
   });
 });

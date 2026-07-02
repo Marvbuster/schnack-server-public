@@ -1,40 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getAuthFromRequest } from '@/lib/auth';
+import { getAuthFromRequest, normalizeEmail } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { USER_MINI_SELECT, mapContactEntry, type UserMini } from '@/lib/contacts';
 
-// GET: List contacts
+// GET: List accepted contacts
 export async function GET(request: NextRequest) {
   const auth = getAuthFromRequest(request);
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     const contacts = await prisma.contact.findMany({
-      where: { userId: auth.userId },
+      where: { userId: auth.userId, status: 'ACCEPTED' },
       include: {
         contact: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            avatarUrl: true,
-            statusText: true,
-            isOnline: true,
-            lastSeen: true,
-          },
+          select: USER_MINI_SELECT,
         },
       },
       orderBy: { contact: { name: 'asc' } },
     });
 
-    const data = contacts.map((c) => ({
-      id: c.id,
-      contactId: c.contactId,
-      nickname: c.nickname,
-      isBlocked: c.isBlocked,
-      isFavorite: c.isFavorite,
-      user: c.contact,
-    }));
+    const data = contacts.map((c) => mapContactEntry(c, c.contact as UserMini));
 
     return NextResponse.json({ data });
   } catch (err) {
@@ -42,7 +28,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST: Add contact by email or userId
+// POST: Send a friend request by email or userId (creates a PENDING Contact row).
+//   - existing outgoing PENDING       → idempotent, returns the same row
+//   - existing ACCEPTED               → 409 (already a contact)
+//   - reverse PENDING (mutual)        → auto-accept BOTH (mirror), emit contact:accepted
+//   - reverse ACCEPTED, no own row    → restore own mirror row ACCEPTED
+//   - either side blocked             → 403
+//   - otherwise                       → create PENDING, emit contact:request
 export async function POST(request: NextRequest) {
   const auth = getAuthFromRequest(request);
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -55,12 +47,12 @@ export async function POST(request: NextRequest) {
     if (contactUserId) {
       targetUser = await prisma.user.findUnique({
         where: { id: contactUserId },
-        select: { id: true, name: true, email: true, avatarUrl: true, statusText: true },
+        select: USER_MINI_SELECT,
       });
     } else if (email) {
       targetUser = await prisma.user.findUnique({
-        where: { email },
-        select: { id: true, name: true, email: true, avatarUrl: true, statusText: true },
+        where: { email: normalizeEmail(email) },
+        select: USER_MINI_SELECT,
       });
     } else {
       return NextResponse.json({ error: 'Email oder userId erforderlich' }, { status: 400 });
@@ -74,26 +66,84 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Kann sich nicht selbst als Kontakt hinzufügen' }, { status: 400 });
     }
 
-    const contact = await prisma.contact.upsert({
-      where: {
-        userId_contactId: { userId: auth.userId, contactId: targetUser.id },
-      },
-      update: {},
-      create: { userId: auth.userId, contactId: targetUser.id },
-      include: {
-        contact: {
-          select: { id: true, name: true, email: true, avatarUrl: true, statusText: true },
-        },
-      },
+    const target = targetUser as UserMini;
+
+    const [myRow, theirRow] = await Promise.all([
+      prisma.contact.findUnique({
+        where: { userId_contactId: { userId: auth.userId, contactId: target.id } },
+      }),
+      prisma.contact.findUnique({
+        where: { userId_contactId: { userId: target.id, contactId: auth.userId } },
+      }),
+    ]);
+
+    // Block guard (orthogonal to status): either side blocked → no new request.
+    if (myRow?.isBlocked || theirRow?.isBlocked) {
+      return NextResponse.json({ error: 'Kontaktanfrage nicht möglich' }, { status: 403 });
+    }
+
+    const io = (globalThis as any).io;
+
+    // Already related from my side.
+    if (myRow) {
+      if (myRow.status === 'ACCEPTED') {
+        return NextResponse.json({ error: 'Kontakt besteht bereits' }, { status: 409 });
+      }
+      // Outgoing PENDING already exists → idempotent.
+      return NextResponse.json({ data: mapContactEntry(myRow, target) });
+    }
+
+    // Reverse row exists (no own row).
+    if (theirRow) {
+      // Mutual: both want each other → auto-accept both.
+      // Reverse already ACCEPTED (one-sided after a prior removal) → restore my mirror.
+      const me = await prisma.user.findUnique({
+        where: { id: auth.userId },
+        select: USER_MINI_SELECT,
+      });
+
+      const [, createdMine] = await prisma.$transaction([
+        prisma.contact.update({
+          where: { id: theirRow.id },
+          data: { status: 'ACCEPTED' },
+        }),
+        prisma.contact.create({
+          data: { userId: auth.userId, contactId: target.id, status: 'ACCEPTED' },
+        }),
+      ]);
+
+      if (io && me) {
+        io.to(`user:${target.id}`).emit('contact:accepted', {
+          id: theirRow.id,
+          contactId: auth.userId,
+          user: me,
+        });
+      }
+
+      return NextResponse.json({ data: mapContactEntry(createdMine, target) });
+    }
+
+    // No relation yet → create a PENDING outgoing request.
+    const created = await prisma.contact.create({
+      data: { userId: auth.userId, contactId: target.id, status: 'PENDING' },
     });
 
-    return NextResponse.json({
-      data: {
-        id: contact.id,
-        contactId: contact.contactId,
-        user: contact.contact,
-      },
-    });
+    if (io) {
+      const me = await prisma.user.findUnique({
+        where: { id: auth.userId },
+        select: USER_MINI_SELECT,
+      });
+      if (me) {
+        io.to(`user:${target.id}`).emit('contact:request', {
+          id: created.id,
+          fromUserId: auth.userId,
+          createdAt: created.createdAt,
+          user: me,
+        });
+      }
+    }
+
+    return NextResponse.json({ data: mapContactEntry(created, target) });
   } catch (err) {
     return handleRouteError(err, 'Kontakt konnte nicht hinzugefügt werden');
   }

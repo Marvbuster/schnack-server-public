@@ -32,18 +32,39 @@ export async function GET(
       return NextResponse.json({ error: 'Nutzer nicht gefunden' }, { status: 404 });
     }
 
-    // Check if already a contact
-    const contact = await prisma.contact.findUnique({
+    // Check the relationship in my direction (accepted contact / outgoing request).
+    const myRow = await prisma.contact.findUnique({
       where: {
         userId_contactId: { userId: auth.userId, contactId: userId },
       },
     });
 
+    let requestPending = false;
+    let requestDirection: 'incoming' | 'outgoing' | null = null;
+
+    if (myRow?.status === 'PENDING') {
+      requestPending = true;
+      requestDirection = 'outgoing';
+    } else if (myRow?.status !== 'ACCEPTED') {
+      // No accepted row from my side → check for an incoming pending request.
+      const theirRow = await prisma.contact.findUnique({
+        where: {
+          userId_contactId: { userId, contactId: auth.userId },
+        },
+      });
+      if (theirRow?.status === 'PENDING') {
+        requestPending = true;
+        requestDirection = 'incoming';
+      }
+    }
+
     return NextResponse.json({
       data: {
         ...user,
-        isContact: !!contact,
-        isBlocked: contact?.isBlocked ?? false,
+        isContact: myRow?.status === 'ACCEPTED',
+        isBlocked: myRow?.isBlocked ?? false,
+        requestPending,
+        requestDirection,
       },
     });
   } catch (err) {

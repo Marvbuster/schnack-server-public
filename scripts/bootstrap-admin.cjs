@@ -7,7 +7,10 @@ const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
 
 async function main() {
-  const email = process.env.ADMIN_EMAIL;
+  // Lowercase + trim: die Login-Routen normalisieren E-Mails inzwischen — würde der
+  // Bootstrap eine groß geschriebene ADMIN_EMAIL unnormalisiert anlegen, fände der
+  // Admin-Login (lowercased Input) den User NIE → Admin-Lockout.
+  const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD;
   if (!email || !password) {
     console.log('[bootstrap-admin] ADMIN_EMAIL/ADMIN_PASSWORD nicht gesetzt — übersprungen.');

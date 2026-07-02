@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, validatePassword } from '@/lib/auth';
+import { hashPassword, validatePassword, normalizeEmail } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 
 // GET: Invite-Details abrufen (für die Registrierungsseite)
@@ -72,7 +72,11 @@ export async function POST(
       return NextResponse.json({ error: 'Einladung ist abgelaufen' }, { status: 410 });
     }
 
-    const existingUser = await prisma.user.findUnique({ where: { email: invite.email } });
+    // Legacy-Invites können vor der E-Mail-Normalisierung mit Großbuchstaben
+    // gespeichert worden sein → beim Einlösen normalisieren (Login lowercased).
+    const inviteEmail = normalizeEmail(invite.email);
+
+    const existingUser = await prisma.user.findUnique({ where: { email: inviteEmail } });
     if (existingUser) {
       return NextResponse.json({ error: 'Benutzer existiert bereits' }, { status: 409 });
     }
@@ -82,7 +86,7 @@ export async function POST(
     const user = await prisma.$transaction(async (tx) => {
       const newUser = await tx.user.create({
         data: {
-          email: invite.email,
+          email: inviteEmail,
           password: hashedPassword,
           name,
           settings: { create: {} },

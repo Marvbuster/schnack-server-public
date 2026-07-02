@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { checkGroupRole } from '@/lib/group-permissions';
 
 // GET: Conversation detail
 export async function GET(
@@ -50,7 +51,7 @@ export async function GET(
   }
 }
 
-// PATCH: Update group info (admin only)
+// PATCH: Update group info (ADMIN oder MODERATOR — specs/group-management.md §2)
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -68,18 +69,27 @@ export async function PATCH(
       return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
     }
 
-    const requester = await prisma.conversationParticipant.findUnique({
-      where: { conversationId_userId: { conversationId, userId: auth.userId } },
-    });
-
-    if (!requester || requester.leftAt || requester.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Nur Admins können die Gruppe bearbeiten' }, { status: 403 });
+    // Info bearbeiten darf ADMIN ODER MODERATOR (Rollen/Löschen bleibt ADMIN-only).
+    const perm = await checkGroupRole(conversationId, auth.userId, 'MODERATOR');
+    if (!perm.ok) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
     }
 
     const updateData: Record<string, unknown> = {};
     if ('name' in body) updateData.name = body.name;
     if ('description' in body) updateData.description = body.description;
-    if ('avatarUrl' in body) updateData.avatarUrl = body.avatarUrl;
+    // avatarUrl via PATCH nur noch ENTFERNEN (null). Setzen läuft ausschließlich über
+    // POST /avatar (Upload+Set) — sonst könnte ein Moderator beliebige fremde S3-Keys
+    // als Gruppenbild eintragen, die der GET-Resolver dann brav signieren würde.
+    if ('avatarUrl' in body) {
+      if (body.avatarUrl !== null) {
+        return NextResponse.json(
+          { error: 'avatarUrl kann nur entfernt werden (null) — Upload über POST /avatar' },
+          { status: 400 },
+        );
+      }
+      updateData.avatarUrl = null;
+    }
 
     const updated = await prisma.conversation.update({
       where: { id: conversationId },
@@ -89,7 +99,7 @@ export async function PATCH(
     const io = (globalThis as any).io;
     if (io) {
       io.to(`conversation:${conversationId}`).emit('group:updated', {
-        conversationId, name: updated.name, description: updated.description,
+        conversationId, name: updated.name, description: updated.description, avatarUrl: updated.avatarUrl,
       });
     }
 
@@ -99,5 +109,54 @@ export async function PATCH(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     return handleRouteError(err, 'Gruppe konnte nicht aktualisiert werden');
+  }
+}
+
+// DELETE: Gruppe löschen (NUR Admin) — Hard-Delete via Cascade
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  try {
+    const auth = requireAuth(request);
+    const { id: conversationId } = await params;
+
+    const conversation = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+    });
+
+    if (!conversation || conversation.type !== 'GROUP') {
+      return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
+    }
+
+    // Nur der Admin darf die Gruppe löschen
+    const perm = await checkGroupRole(conversationId, auth.userId, 'ADMIN');
+    if (!perm.ok) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
+    }
+
+    // Aktive Mitglieder VOR dem Löschen einsammeln (für die Socket-Benachrichtigung).
+    const members = await prisma.conversationParticipant.findMany({
+      where: { conversationId, leftAt: null },
+      select: { userId: true },
+    });
+
+    // Hard-Delete: Cascade entfernt Participants/Messages/Media/Receipts.
+    await prisma.conversation.delete({ where: { id: conversationId } });
+
+    const io = (globalThis as any).io;
+    if (io) {
+      io.to(`conversation:${conversationId}`).emit('group:deleted', { conversationId });
+      for (const m of members) {
+        io.to(`user:${m.userId}`).emit('group:deleted', { conversationId });
+      }
+    }
+
+    return NextResponse.json({ data: { success: true } });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Unauthorized') {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    return handleRouteError(err, 'Gruppe konnte nicht gelöscht werden');
   }
 }

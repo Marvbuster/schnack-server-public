@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { validateEmail } from '@/lib/auth';
+import { validateEmail, normalizeEmail } from '@/lib/auth';
 import { requireAdminApi, adminUnauthorizedResponse } from '@/lib/admin-auth';
 import { randomBytes } from 'crypto';
 import { handleRouteError } from '@/lib/route-utils';
@@ -41,7 +41,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const admin = requireAdminApi(request);
-    const { email } = await request.json();
+    const { email: rawEmail } = await request.json();
+    const email = normalizeEmail(rawEmail);
 
     if (!email || !validateEmail(email)) {
       return NextResponse.json({ error: 'Gültige E-Mail-Adresse erforderlich' }, { status: 400 });

@@ -5,6 +5,7 @@ import { uploadToS3, getSignedDownloadUrl, listS3Objects } from '@/lib/upload/s3
 import sharp from 'sharp';
 import { v4 as uuidv4 } from 'uuid';
 import { handleRouteError } from '@/lib/route-utils';
+import { emitUserUpdated } from '@/lib/user-events';
 
 const MAX_SIZE = 10 * 1024 * 1024;
 
@@ -44,6 +45,10 @@ export async function POST(request: NextRequest) {
       data: { avatarUrl: key },
     });
 
+    // LIVE-Sync: alle Mit-Teilnehmer + Kontakte + eigene Geräte über den neuen Avatar
+    // informieren (fire-and-forget, darf den Upload nie kippen).
+    void emitUserUpdated(auth.userId, { avatarUrl: key }).catch(() => {});
+
     return NextResponse.json({ data: { avatarUrl: key } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
@@ -61,12 +66,28 @@ export async function GET(request: NextRequest) {
     const userId = searchParams.get('userId') || auth.userId;
     const list = searchParams.get('list') === 'true';
 
-    // Fremdes Avatar: Kontakt-Check
+    // Fremdes Avatar: Zugriff, wenn Kontakt ODER gemeinsame aktive Konversation.
+    // (Gruppenmitglieder müssen die Avatare ihrer Mitglieder sehen, auch ohne
+    // gegenseitige Kontakt-Beziehung — sonst zeigt die Gruppe nur Initialen.)
     if (userId !== auth.userId) {
       const isContact = await prisma.contact.findUnique({
         where: { userId_contactId: { userId: auth.userId, contactId: userId } },
       });
-      if (!isContact) {
+      let allowed = isContact != null;
+      if (!allowed) {
+        const shared = await prisma.conversationParticipant.findFirst({
+          where: {
+            userId: auth.userId,
+            leftAt: null,
+            conversation: {
+              participants: { some: { userId, leftAt: null } },
+            },
+          },
+          select: { conversationId: true },
+        });
+        allowed = shared != null;
+      }
+      if (!allowed) {
         return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
       }
     }

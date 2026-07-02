@@ -14,9 +14,21 @@ export async function DELETE(
   try {
     const { contactId } = await params;
 
+    // Resolve the peer before deleting so we can notify them.
+    const row = await prisma.contact.findFirst({
+      where: { id: contactId, userId: auth.userId },
+      select: { contactId: true },
+    });
+
     await prisma.contact.deleteMany({
       where: { id: contactId, userId: auth.userId },
     });
+
+    // Removal stays one-sided; the peer keeps their own row but is notified.
+    if (row) {
+      const io = (globalThis as any).io;
+      io?.to(`user:${row.contactId}`).emit('contact:removed', { userId: auth.userId });
+    }
 
     return NextResponse.json({ data: { success: true } });
   } catch (err) {

@@ -17,68 +17,179 @@ ask() {
   if [ -n "$_d" ]; then printf '%s [%s]: ' "$1" "$_d" > /dev/tty
   else printf '%s: ' "$1" > /dev/tty; fi
   IFS= read -r REPLY < /dev/tty || REPLY=''
-  [ -z "$REPLY" ] && REPLY="$_d"
+  # WICHTIG: explizites return 0 — endete die Funktion mit dem &&-Test, wäre ihr
+  # Exit-Code bei nicht-leerer Eingabe 1 und `set -e` würde das Skript lautlos
+  # beenden, sobald der Nutzer IRGENDETWAS eintippt (statt nur Enter zu drücken).
+  if [ -z "$REPLY" ]; then REPLY="$_d"; fi
+  return 0
 }
 yesno() { printf '%s [j/N]: ' "$1" > /dev/tty; IFS= read -r _a < /dev/tty || _a=''; case "$_a" in [jJyY]*) return 0 ;; *) return 1 ;; esac; }
 gen() { openssl rand -base64 "${1:-48}" | tr -d '\n/+=' | cut -c1-"${2:-44}"; }
 
-echo "── Schnack-Server Onboarding ─────────────────────────────"
+# Lauscht schon etwas auf dem Port? (nc bevorzugt, lsof-Fallback; ohne beides: unbekannt→frei)
+port_busy() {
+  if command -v nc >/dev/null 2>&1; then nc -z 127.0.0.1 "$1" >/dev/null 2>&1
+  elif command -v lsof >/dev/null 2>&1; then lsof -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  else return 1; fi
+}
+
+# Pfeiltasten-Menü: choose "Option 1" "Option 2" …  → setzt REPLY = 1-basierter Index.
+# ↑/↓ (oder k/j) bewegen, Enter bestätigt, Ziffern springen direkt. Läuft roh über
+# /dev/tty (stty+dd, POSIX); ohne steuerbares TTY numerischer Fallback via ask().
+choose() {
+  _n=$#; _sel=1
+  if ! _old_stty=$(stty -g < /dev/tty 2>/dev/null) || [ -z "$_old_stty" ]; then
+    _i=1; for _o in "$@"; do printf '  %d) %s\n' "$_i" "$_o" > /dev/tty; _i=$((_i+1)); done
+    ask "Auswahl" "1"
+    case "$REPLY" in *[!0-9]*|'') REPLY=1;; esac
+    if [ "$REPLY" -lt 1 ] || [ "$REPLY" -gt "$_n" ]; then REPLY=1; fi
+    return 0
+  fi
+  stty -icanon -echo min 1 time 0 < /dev/tty
+  # Terminal-State auch bei Strg-C sauber zurücksetzen.
+  trap 'stty "$_old_stty" < /dev/tty 2>/dev/null; printf "\033[?25h" > /dev/tty' INT TERM
+  printf '\033[?25l' > /dev/tty  # Cursor verstecken
+  _first=1
+  while :; do
+    if [ "$_first" -eq 0 ]; then printf '\033[%dA' "$_n" > /dev/tty; fi
+    _first=0
+    _i=1
+    for _o in "$@"; do
+      if [ "$_i" -eq "$_sel" ]; then printf '\033[2K  \033[7m ▸ %s \033[0m\n' "$_o" > /dev/tty
+      else printf '\033[2K    %s\n' "$_o" > /dev/tty; fi
+      _i=$((_i+1))
+    done
+    _key=$(dd bs=1 count=1 2>/dev/null < /dev/tty) || _key=''
+    case "$_key" in
+      "$(printf '\033')")
+        _k2=$(dd bs=1 count=1 2>/dev/null < /dev/tty) || _k2=''
+        _k3=$(dd bs=1 count=1 2>/dev/null < /dev/tty) || _k3=''
+        case "$_k3" in
+          A) if [ "$_sel" -gt 1 ]; then _sel=$((_sel-1)); else _sel=$_n; fi ;;
+          B) if [ "$_sel" -lt "$_n" ]; then _sel=$((_sel+1)); else _sel=1; fi ;;
+        esac ;;
+      k|K) if [ "$_sel" -gt 1 ]; then _sel=$((_sel-1)); else _sel=$_n; fi ;;
+      j|J) if [ "$_sel" -lt "$_n" ]; then _sel=$((_sel+1)); else _sel=1; fi ;;
+      [1-9]) if [ "$_key" -le "$_n" ]; then _sel=$_key; break; fi ;;
+      ''|"$(printf '\r')") break ;;  # Enter ($(dd) strippt \n → leer; \r bleibt)
+    esac
+  done
+  stty "$_old_stty" < /dev/tty
+  printf '\033[?25h' > /dev/tty  # Cursor wieder anzeigen
+  trap - INT TERM
+  REPLY=$_sel
+  return 0
+}
+
+# --- Hübsche Ausgabe -------------------------------------------------------
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  B="$(printf '\033[1m')"; DIM="$(printf '\033[2m')"; RS="$(printf '\033[0m')"
+  CY="$(printf '\033[36m')"; GR="$(printf '\033[32m')"; BL="$(printf '\033[34m')"; YL="$(printf '\033[33m')"
+else B=''; DIM=''; RS=''; CY=''; GR=''; BL=''; YL=''; fi
+STEP=0
+step() { STEP=$((STEP + 1)); printf '\n%s%s▸ %s%s\n' "$BL" "$B" "$1" "$RS"; }
+ok()   { printf '  %s✓%s %s\n' "$GR" "$RS" "$1"; }
+info() { printf '  %s%s%s\n' "$DIM" "$1" "$RS"; }
+
+printf '%s%s' "$CY" "$B"
+cat <<'ART'
+   ____       _                    _
+  / ___|  ___| |__  _ __   __ _  ___| | __
+  \___ \ / __| '_ \| '_ \ / _` |/ __| |/ /
+   ___) | (__| | | | | | | (_| | (__|   <
+  |____/ \___|_| |_|_| |_|\__,_|\___|_|\_\
+ART
+printf '%s%s  E2E-verschlüsselter Messenger · Self-Hosting%s\n' "$RS" "$DIM" "$RS"
 
 # --- Docker sicherstellen --------------------------------------------------
+step "Voraussetzungen prüfen"
 if ! command -v docker >/dev/null 2>&1; then
-  echo "Docker ist nicht installiert."
+  printf '  %sDocker ist nicht installiert.%s\n' "$YL" "$RS"
   if [ "$(uname)" = "Linux" ] && yesno "Docker jetzt automatisch installieren (get.docker.com)?"; then
     curl -fsSL https://get.docker.com | sh
   else
-    echo "→ Bitte Docker installieren (macOS/Windows: Docker Desktop) und erneut ausführen."
+    printf '  → Bitte Docker installieren (macOS/Windows: Docker Desktop) und erneut ausführen.\n'
     exit 1
   fi
 fi
-command -v openssl >/dev/null 2>&1 || { echo "❌ 'openssl' fehlt."; exit 1; }
+command -v openssl >/dev/null 2>&1 || { printf '  ❌ %sopenssl%s fehlt.\n' "$B" "$RS"; exit 1; }
 if docker compose version >/dev/null 2>&1; then DC="docker compose"
 elif command -v docker-compose >/dev/null 2>&1; then DC="docker-compose"
-else echo "❌ Docker Compose fehlt."; exit 1; fi
+else printf '  ❌ Docker Compose fehlt.\n'; exit 1; fi
+ok "Docker & Compose bereit"
 
 # --- Modus: lokal oder Domain ---------------------------------------------
-echo
-echo "Wo läuft der Server?"
-echo "  1) Lokal / Test  (http://localhost, kein Domain/TLS nötig)"
-echo "  2) Produktion    (eigene Domain, automatisches HTTPS)"
-ask "Auswahl" "1"; MODE="$REPLY"
+step "Modus wählen"
+printf '  %s↑/↓ bewegen · Enter bestätigt%s\n' "$DIM" "$RS"
+choose "Lokal / Test  (http://localhost, kein Domain/TLS nötig)" \
+       "Produktion    (eigene Domain, automatisches HTTPS)"
+MODE="$REPLY"
 
 PROFILE=""; DOMAIN=""; ACME_EMAIL=""; APP_PORT="${APP_PORT:-3000}"; APP_BIND="${APP_BIND:-127.0.0.1}"
 if [ "$MODE" = "2" ]; then
   ask "Domain (z.B. chat.deinedomain.de)" ""
-  [ -z "$REPLY" ] && { echo "❌ Domain erforderlich für Produktion."; exit 1; }
+  [ -z "$REPLY" ] && { printf '  ❌ Domain erforderlich für Produktion.\n'; exit 1; }
   DOMAIN="$REPLY"; PUBLIC_URL="https://$DOMAIN"; PROFILE="--profile tls"; APP_BIND="127.0.0.1"
   ask "Admin-E-Mail" "admin@$DOMAIN"; ADMIN_EMAIL="$REPLY"
   ask "E-Mail für Let's-Encrypt-Hinweise (optional)" ""; ACME_EMAIL="$REPLY"
+  ok "Produktion · $PUBLIC_URL"
 else
+  # Freien Port finden: ist der Wunsch-Port (Default 3000) belegt, den nächsten
+  # freien vorschlagen — sonst zeigt das Banner am Ende eine URL, hinter der ein
+  # fremder Dienst antwortet (oder docker das Publish gar nicht binden kann).
+  _p="$APP_PORT"
+  while port_busy "$_p" && [ "$_p" -lt $((APP_PORT + 100)) ]; do _p=$((_p + 1)); done
+  if [ "$_p" != "$APP_PORT" ]; then
+    info "Port $APP_PORT ist schon belegt — freier Vorschlag: $_p"
+  fi
+  ask "Port für Schnack" "$_p"; APP_PORT="$REPLY"
+  case "$APP_PORT" in *[!0-9]*|'') APP_PORT="$_p" ;; esac
+  if port_busy "$APP_PORT"; then
+    printf '  ❌ Port %s ist belegt — bitte anderen wählen.\n' "$APP_PORT" > /dev/tty
+    exit 1
+  fi
   PUBLIC_URL="http://localhost:$APP_PORT"
   ask "Admin-E-Mail" "admin@localhost"; ADMIN_EMAIL="$REPLY"
+  ok "Lokal · $PUBLIC_URL"
 fi
 
 # --- Secrets ---------------------------------------------------------------
+step "Secrets generieren"
 JWT_SECRET="$(gen 48 44)"; ADMIN_JWT_SECRET="$(gen 48 44)"
 POSTGRES_PASSWORD="$(gen 32 32)"; ADMIN_PASSWORD="$(gen 24 20)"
-echo "✓ Secrets generiert."
+# Re-Run auf bestehender Installation: Secrets aus vorhandener .env WIEDERVERWENDEN.
+# Sonst passt das neu generierte DB-Passwort nicht mehr zum bestehenden Postgres-
+# Volume (Passwort wird nur bei Erst-Initialisierung gesetzt) → App crash-loopt
+# mit P1000 "Authentication failed". Gleiches gilt für JWT (Sessions) + Admin-PW.
+_envfile="$DIR/.env"
+if [ -f "$_envfile" ]; then
+  _keep() { sed -n "s/^$1=//p" "$_envfile" | head -1; }
+  _v="$(_keep POSTGRES_PASSWORD)"; if [ -n "$_v" ]; then POSTGRES_PASSWORD="$_v"; fi
+  _v="$(_keep JWT_SECRET)";        if [ -n "$_v" ]; then JWT_SECRET="$_v"; fi
+  _v="$(_keep ADMIN_JWT_SECRET)";  if [ -n "$_v" ]; then ADMIN_JWT_SECRET="$_v"; fi
+  _v="$(_keep ADMIN_PASSWORD)";    if [ -n "$_v" ]; then ADMIN_PASSWORD="$_v"; fi
+  ok "Bestehende Installation in ./$DIR — Secrets aus .env übernommen"
+else
+  ok "JWT-, Admin- & DB-Secrets erzeugt"
+fi
 
 # --- Optional: Medien-Storage ---------------------------------------------
+step "Medien-Storage (optional)"
 S3_ENDPOINT=""; S3_REGION=""; S3_BUCKET=""; S3_ACCESS_KEY_ID=""; S3_SECRET_ACCESS_KEY=""
-echo
 if yesno "Foto-/Datei-Versand jetzt einrichten? (braucht S3-kompatiblen Speicher)"; then
   ask "S3 Endpoint" ""; S3_ENDPOINT="$REPLY"
   ask "S3 Region" ""; S3_REGION="$REPLY"
   ask "S3 Bucket" ""; S3_BUCKET="$REPLY"
   ask "S3 Access Key ID" ""; S3_ACCESS_KEY_ID="$REPLY"
   ask "S3 Secret Access Key" ""; S3_SECRET_ACCESS_KEY="$REPLY"
-else echo "→ übersprungen (Text-Chat läuft; später in .env nachtragbar)."; fi
+  ok "S3 konfiguriert"
+else info "übersprungen — Text-Chat läuft; später in .env nachtragbar"; fi
 
 # --- Optional: Push --------------------------------------------------------
+step "Push-Benachrichtigungen (optional)"
 APNS_KEY_ID=""; APNS_TEAM_ID=""; APNS_BUNDLE_ID=""; APNS_KEY_BASE64=""
 FCM_PROJECT_ID=""; FCM_CLIENT_EMAIL=""; FCM_PRIVATE_KEY=""
-echo
-echo "Hinweis: Push braucht einen EIGENEN App-Build + eigene Apple/Google-Keys."
+info "Push braucht einen EIGENEN App-Build + eigene Apple/Google-Keys."
 if yesno "Push jetzt einrichten?"; then
   if yesno "  APNs (iOS)?"; then
     ask "  APNS_KEY_ID" ""; APNS_KEY_ID="$REPLY"
@@ -91,9 +202,11 @@ if yesno "Push jetzt einrichten?"; then
     ask "  FCM_CLIENT_EMAIL" ""; FCM_CLIENT_EMAIL="$REPLY"
     ask "  Pfad zum FCM private key (PEM)" ""; [ -n "$REPLY" ] && [ -f "$REPLY" ] && FCM_PRIVATE_KEY="$(awk 'BEGIN{ORS="\\n"}1' "$REPLY")"
   fi
-else echo "→ übersprungen."; fi
+  ok "Push konfiguriert"
+else info "übersprungen — Nachrichten kommen an, solange die App verbunden ist"; fi
 
 # --- Dateien schreiben (eingebettet, kein Download) ------------------------
+step "Konfiguration schreiben"
 mkdir -p "$DIR"; cd "$DIR"
 
 cat > compose.yaml <<'COMPOSE'
@@ -194,22 +307,45 @@ FCM_PROJECT_ID=$FCM_PROJECT_ID
 FCM_CLIENT_EMAIL=$FCM_CLIENT_EMAIL
 FCM_PRIVATE_KEY=$FCM_PRIVATE_KEY
 EOF
-echo "✓ compose.yaml + Caddyfile + .env geschrieben in ./$DIR"
+ok "compose.yaml + Caddyfile + .env (in ./$DIR, chmod 600)"
 
 # --- Start -----------------------------------------------------------------
-echo; echo "Starte (zieht Image, DB/App$([ -n "$PROFILE" ] && echo '/Caddy'), Migrations + Admin-Bootstrap) …"
+step "Container starten"
+info "zieht Image, startet DB/App$([ -n "$PROFILE" ] && echo '/Caddy'), Migrations + Admin-Bootstrap …"
 # shellcheck disable=SC2086
 $DC $PROFILE pull
 # shellcheck disable=SC2086
 $DC $PROFILE up -d
 
+# Erst „läuft!" melden, wenn die App WIRKLICH antwortet — sonst zeigt das Banner
+# Erfolg, während der Container crash-loopt (z. B. P1000 bei Secret-Drift).
+step "Warten, bis der Server antwortet"
+_t=0
+until curl -fsS "http://127.0.0.1:$APP_PORT/api/health" >/dev/null 2>&1; do
+  _t=$((_t + 2))
+  if [ "$_t" -ge 90 ]; then
+    printf '\n  ❌ Server ist nach 90s nicht gesund. Letzte App-Logs:\n\n' > /dev/tty
+    # shellcheck disable=SC2086
+    $DC $PROFILE logs --tail 20 app > /dev/tty 2>&1 || true
+    printf '\n  Debug: cd %s && %s logs -f app\n' "$DIR" "$DC" > /dev/tty
+    exit 1
+  fi
+  sleep 2
+done
+ok "Server antwortet (api/health)"
+
 cat > /dev/tty <<EOF
 
-──────────────────────────────────────────────────────────────
-✅ Schnack-Server läuft:  $PUBLIC_URL
-$([ "$MODE" = "2" ] && echo "   (HTTPS-Zertifikat kann beim ersten Aufruf 1–2 Min dauern)")
-Admin:  $PUBLIC_URL/admin   —   $ADMIN_EMAIL  /  $ADMIN_PASSWORD   ← sichern!
-Server-URL für die App:  $PUBLIC_URL
-Logs:  cd $DIR && $DC ${PROFILE:+$PROFILE }logs -f app
-──────────────────────────────────────────────────────────────
+${GR}${B}  ╭──────────────────────────────────────────────────────────╮${RS}
+${GR}${B}  │  ✅  Schnack-Server läuft!                                 │${RS}
+${GR}${B}  ╰──────────────────────────────────────────────────────────╯${RS}
+
+   ${B}URL:${RS}    $PUBLIC_URL
+$([ "$MODE" = "2" ] && printf '   %sHTTPS-Zertifikat kann beim ersten Aufruf 1–2 Min dauern%s\n' "$DIM" "$RS")   ${B}Admin:${RS}  $PUBLIC_URL/admin
+           ${DIM}$ADMIN_EMAIL${RS}  /  ${YL}$ADMIN_PASSWORD${RS}   ${DIM}← sichern!${RS}
+
+   ${B}In der App als Server-URL eintragen:${RS}  $PUBLIC_URL
+
+   ${DIM}Logs:     cd $DIR && $DC ${PROFILE:+$PROFILE }logs -f app${RS}
+   ${DIM}Stoppen:  cd $DIR && $DC ${PROFILE:+$PROFILE }down${RS}
 EOF

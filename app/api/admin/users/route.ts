@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, validateEmail, validatePassword } from '@/lib/auth';
+import { hashPassword, validateEmail, validatePassword, normalizeEmail } from '@/lib/auth';
 import { requireAdminApi, adminUnauthorizedResponse } from '@/lib/admin-auth';
 import { cleanupStaleOnlineStatus } from '@/lib/presence';
 import { handleRouteError } from '@/lib/route-utils';
@@ -72,14 +72,16 @@ export async function POST(request: NextRequest) {
   try {
     requireAdminApi(request);
 
-    const { email, password, name } = await request.json();
+    const { email: rawEmail, password, name } = await request.json();
 
-    if (!email || !password || !name) {
+    if (!rawEmail || !password || !name) {
       return NextResponse.json(
         { error: 'Name, E-Mail und Passwort sind erforderlich' },
         { status: 400 },
       );
     }
+
+    const email = normalizeEmail(rawEmail);
 
     if (!validateEmail(email)) {
       return NextResponse.json({ error: 'Ungültige E-Mail-Adresse' }, { status: 400 });

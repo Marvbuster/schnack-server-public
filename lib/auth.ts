@@ -84,6 +84,13 @@ export function validateEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+// E-Mails werden case-insensitive behandelt: überall vor DB-Lookup/Speicherung
+// normalisieren, sonst schlägt Login fehl, wenn ein Client (z. B. Android-Tastatur)
+// die Adresse groß schreibt. Speicher-Konvention: lowercase + getrimmt.
+export function normalizeEmail(email: unknown): string {
+  return String(email ?? '').trim().toLowerCase();
+}
+
 export function validatePassword(password: string): string | null {
   if (password.length < 8) return 'Passwort muss mindestens 8 Zeichen lang sein';
   if (!/[A-Z]/.test(password)) return 'Passwort braucht mindestens einen Großbuchstaben';

@@ -33,12 +33,18 @@ enum ConversationType {
 
 enum GroupRole {
   ADMIN
+  MODERATOR
   MEMBER
 }
 
 enum UserRole {
   USER
   ADMIN
+}
+
+enum ContactStatus {
+  PENDING
+  ACCEPTED
 }
 
 // ===========================================
@@ -168,13 +174,14 @@ model OneTimePreKey {
 // ===========================================
 
 model Contact {
-  id        String   @id @default(uuid())
+  id        String        @id @default(uuid())
   userId    String
   contactId String
+  status    ContactStatus @default(ACCEPTED)
   nickname  String?
-  isBlocked Boolean  @default(false)
-  isFavorite Boolean @default(false)
-  createdAt DateTime @default(now())
+  isBlocked Boolean       @default(false)
+  isFavorite Boolean      @default(false)
+  createdAt DateTime      @default(now())
 
   user    User @relation("UserContacts", fields: [userId], references: [id], onDelete: Cascade)
   contact User @relation("ContactOfUser", fields: [contactId], references: [id], onDelete: Cascade)
@@ -182,6 +189,7 @@ model Contact {
   @@unique([userId, contactId])
   @@index([userId])
   @@index([contactId])
+  @@index([contactId, status])
 }
 
 // ===========================================

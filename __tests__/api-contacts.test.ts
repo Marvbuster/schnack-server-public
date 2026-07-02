@@ -4,13 +4,14 @@ import {
   authedRequest,
   MALFORMED_BODY,
   params,
+  installIoSpy,
 } from './helpers/request';
 
 /**
- * PURE UNIT TESTS for the contacts API.
+ * PURE UNIT TESTS for the contacts API (friend-request flow).
  *
  * Covers:
- *  - app/api/contacts/route.ts                 (GET list, POST add)
+ *  - app/api/contacts/route.ts                 (GET accepted list, POST friend request)
  *  - app/api/contacts/[contactId]/route.ts     (DELETE remove, PATCH update)
  *  - app/api/contacts/[contactId]/block/route.ts (POST block, DELETE unblock)
  *
@@ -25,13 +26,20 @@ import {
 const prismaMock = vi.hoisted(() => ({
   contact: {
     findMany: vi.fn(),
+    findUnique: vi.fn(),
+    findFirst: vi.fn(),
     upsert: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
     deleteMany: vi.fn(),
     updateMany: vi.fn(),
   },
   user: {
     findUnique: vi.fn(),
   },
+  // Array-form transaction: resolve each prepared op (the mocks already return
+  // resolved values), preserving order.
+  $transaction: vi.fn((ops: unknown[]) => Promise.all(ops as Promise<unknown>[])),
 }));
 
 vi.mock('@/lib/prisma', () => ({
@@ -56,8 +64,31 @@ const USER_ID = 'user-self-123';
 const OTHER_ID = 'user-other-456';
 const CONTACT_ROW_ID = 'contact-row-789';
 
+const TARGET_MINI = {
+  id: OTHER_ID,
+  name: 'Anna',
+  email: 'anna@test.de',
+  avatarUrl: null,
+  statusText: null,
+  isOnline: false,
+  lastSeen: null,
+};
+const ME_MINI = {
+  id: USER_ID,
+  name: 'Robin',
+  email: 'robin@test.de',
+  avatarUrl: null,
+  statusText: null,
+  isOnline: true,
+  lastSeen: null,
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: $transaction resolves its array of ops.
+  prismaMock.$transaction.mockImplementation((ops: unknown[]) =>
+    Promise.all(ops as Promise<unknown>[]),
+  );
 });
 
 // MARK: - GET /api/contacts (list)
@@ -80,22 +111,24 @@ describe('GET /api/contacts', () => {
     expect(prismaMock.contact.findMany).not.toHaveBeenCalled();
   });
 
-  it('scopes the query to the authenticated user (tenant-scope, IDOR-safe)', async () => {
+  it('scopes the query to the authenticated user + status ACCEPTED (tenant-scope, IDOR-safe)', async () => {
     prismaMock.contact.findMany.mockResolvedValue([]);
     await GET(authedRequest('/api/contacts', USER_ID));
 
     expect(prismaMock.contact.findMany).toHaveBeenCalledTimes(1);
     const arg = prismaMock.contact.findMany.mock.calls[0][0];
-    expect(arg.where).toEqual({ userId: USER_ID });
+    // Only ACCEPTED contacts are listed (pending requests live in /requests).
+    expect(arg.where).toEqual({ userId: USER_ID, status: 'ACCEPTED' });
     // Ordered by the related user's name ascending.
     expect(arg.orderBy).toEqual({ contact: { name: 'asc' } });
   });
 
-  it('maps rows into the public shape and does not leak secrets', async () => {
+  it('maps rows into the public shape (incl. status) and does not leak secrets', async () => {
     prismaMock.contact.findMany.mockResolvedValue([
       {
         id: CONTACT_ROW_ID,
         contactId: OTHER_ID,
+        status: 'ACCEPTED',
         nickname: 'Annie',
         isBlocked: false,
         isFavorite: true,
@@ -120,6 +153,7 @@ describe('GET /api/contacts', () => {
       {
         id: CONTACT_ROW_ID,
         contactId: OTHER_ID,
+        status: 'ACCEPTED',
         nickname: 'Annie',
         isBlocked: false,
         isFavorite: true,
@@ -173,9 +207,9 @@ describe('GET /api/contacts', () => {
   });
 });
 
-// MARK: - POST /api/contacts (add)
+// MARK: - POST /api/contacts (send friend request)
 
-describe('POST /api/contacts', () => {
+describe('POST /api/contacts (friend request)', () => {
   it('401 when unauthenticated', async () => {
     const res = await POST(
       makeRequest('/api/contacts', { method: 'POST', body: { email: 'x@test.de' } }),
@@ -192,7 +226,7 @@ describe('POST /api/contacts', () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'Email oder userId erforderlich' });
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
-    expect(prismaMock.contact.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
   });
 
   it('404 when target user (by email) is not found', async () => {
@@ -207,9 +241,17 @@ describe('POST /api/contacts', () => {
     expect(await res.json()).toEqual({ error: 'Nutzer nicht gefunden' });
     expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
       where: { email: 'ghost@test.de' },
-      select: { id: true, name: true, email: true, avatarUrl: true, statusText: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        avatarUrl: true,
+        statusText: true,
+        isOnline: true,
+        lastSeen: true,
+      },
     });
-    expect(prismaMock.contact.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
   });
 
   it('404 when target user (by userId) is not found', async () => {
@@ -223,7 +265,7 @@ describe('POST /api/contacts', () => {
     expect(res.status).toBe(404);
     expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
       where: { id: 'ghost-id' },
-      select: { id: true, name: true, email: true, avatarUrl: true, statusText: true },
+      select: expect.any(Object),
     });
   });
 
@@ -244,13 +286,7 @@ describe('POST /api/contacts', () => {
   });
 
   it('400 when trying to add yourself as a contact', async () => {
-    prismaMock.user.findUnique.mockResolvedValue({
-      id: USER_ID,
-      name: 'Me',
-      email: 'me@test.de',
-      avatarUrl: null,
-      statusText: null,
-    });
+    prismaMock.user.findUnique.mockResolvedValue({ ...ME_MINI });
     const res = await POST(
       authedRequest('/api/contacts', USER_ID, {
         method: 'POST',
@@ -261,27 +297,26 @@ describe('POST /api/contacts', () => {
     expect(await res.json()).toEqual({
       error: 'Kann sich nicht selbst als Kontakt hinzufügen',
     });
-    expect(prismaMock.contact.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
   });
 
-  it('happy path: upserts with composite key {userId, contactId} in the correct direction', async () => {
-    prismaMock.user.findUnique.mockResolvedValue({
-      id: OTHER_ID,
-      name: 'Anna',
-      email: 'anna@test.de',
-      avatarUrl: null,
-      statusText: null,
-    });
-    prismaMock.contact.upsert.mockResolvedValue({
+  it('happy path: creates a PENDING request and emits contact:request to the target', async () => {
+    const io = installIoSpy();
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ ...TARGET_MINI }) // target lookup
+      .mockResolvedValueOnce({ ...ME_MINI }); // requester (me) for the emit payload
+    prismaMock.contact.findUnique
+      .mockResolvedValueOnce(null) // myRow
+      .mockResolvedValueOnce(null); // theirRow
+    prismaMock.contact.create.mockResolvedValue({
       id: CONTACT_ROW_ID,
+      userId: USER_ID,
       contactId: OTHER_ID,
-      contact: {
-        id: OTHER_ID,
-        name: 'Anna',
-        email: 'anna@test.de',
-        avatarUrl: null,
-        statusText: null,
-      },
+      status: 'PENDING',
+      nickname: null,
+      isBlocked: false,
+      isFavorite: false,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
     });
 
     const res = await POST(
@@ -292,83 +327,240 @@ describe('POST /api/contacts', () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual({
-      data: {
-        id: CONTACT_ROW_ID,
-        contactId: OTHER_ID,
-        user: {
-          id: OTHER_ID,
-          name: 'Anna',
-          email: 'anna@test.de',
-          avatarUrl: null,
-          statusText: null,
-        },
-      },
-    });
-
-    // Composite-key direction: owner = auth.userId, target = OTHER_ID.
-    const arg = prismaMock.contact.upsert.mock.calls[0][0];
-    expect(arg.where).toEqual({
-      userId_contactId: { userId: USER_ID, contactId: OTHER_ID },
-    });
-    expect(arg.create).toEqual({ userId: USER_ID, contactId: OTHER_ID });
-    expect(arg.update).toEqual({});
-  });
-
-  it('add does not honor a body-supplied userId for the owner side (IDOR-safe): owner is always auth user', async () => {
-    prismaMock.user.findUnique.mockResolvedValue({
-      id: OTHER_ID,
-      name: 'Anna',
-      email: 'anna@test.de',
-      avatarUrl: null,
-      statusText: null,
-    });
-    prismaMock.contact.upsert.mockResolvedValue({
+    expect(body.data).toEqual({
       id: CONTACT_ROW_ID,
       contactId: OTHER_ID,
-      contact: { id: OTHER_ID, name: 'Anna', email: 'anna@test.de', avatarUrl: null, statusText: null },
+      status: 'PENDING',
+      nickname: null,
+      isBlocked: false,
+      isFavorite: false,
+      user: TARGET_MINI,
     });
 
-    // Body `userId` is treated as the *target*, never the owner.
+    // Created in the correct direction with PENDING status.
+    expect(prismaMock.contact.create).toHaveBeenCalledWith({
+      data: { userId: USER_ID, contactId: OTHER_ID, status: 'PENDING' },
+    });
+
+    // Notifies the TARGET (not me) with the requester profile.
+    const events = io.emittedTo(`user:${OTHER_ID}`);
+    expect(events).toHaveLength(1);
+    expect(events[0].event).toBe('contact:request');
+    expect(events[0].payload).toMatchObject({
+      id: CONTACT_ROW_ID,
+      fromUserId: USER_ID,
+      user: ME_MINI,
+    });
+    io.restore();
+  });
+
+  it('owner side is always the auth user, never a body-supplied id (IDOR-safe)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ ...TARGET_MINI });
+    prismaMock.contact.findUnique.mockResolvedValue(null);
+    prismaMock.contact.create.mockResolvedValue({
+      id: CONTACT_ROW_ID,
+      userId: USER_ID,
+      contactId: OTHER_ID,
+      status: 'PENDING',
+      nickname: null,
+      isBlocked: false,
+      isFavorite: false,
+      createdAt: new Date(),
+    });
+
     await POST(
       authedRequest('/api/contacts', USER_ID, {
         method: 'POST',
         body: { userId: OTHER_ID },
       }),
     );
-    const arg = prismaMock.contact.upsert.mock.calls[0][0];
-    expect(arg.create.userId).toBe(USER_ID); // owner forced to auth user
-    expect(arg.create.userId).not.toBe(OTHER_ID);
+    const arg = prismaMock.contact.create.mock.calls[0][0];
+    expect(arg.data.userId).toBe(USER_ID); // owner forced to auth user
+    expect(arg.data.contactId).toBe(OTHER_ID);
   });
 
-  it('500 with generic message when JSON body is malformed (handleRouteError path)', async () => {
-    const res = await POST(
-      authedRequest('/api/contacts', USER_ID, { method: 'POST', body: MALFORMED_BODY }),
-    );
-    // requireAuth succeeds, then request.json() throws → non-"Unauthorized"
-    // error → handleRouteError → 500 with the German fallback message.
-    expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({
-      error: 'Kontakt konnte nicht hinzugefügt werden',
-    });
-  });
+  it('idempotent: an existing outgoing PENDING returns the same row (no new create)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ ...TARGET_MINI });
+    prismaMock.contact.findUnique
+      .mockResolvedValueOnce({
+        id: CONTACT_ROW_ID,
+        userId: USER_ID,
+        contactId: OTHER_ID,
+        status: 'PENDING',
+        nickname: null,
+        isBlocked: false,
+        isFavorite: false,
+      }) // myRow PENDING
+      .mockResolvedValueOnce(null); // theirRow
 
-  it('500 when upsert throws (handleRouteError path, NOT masked to 401)', async () => {
-    prismaMock.user.findUnique.mockResolvedValue({
-      id: OTHER_ID,
-      name: 'Anna',
-      email: 'anna@test.de',
-      avatarUrl: null,
-      statusText: null,
-    });
-    prismaMock.contact.upsert.mockRejectedValue(new Error('db exploded'));
     const res = await POST(
       authedRequest('/api/contacts', USER_ID, {
         method: 'POST',
         body: { email: 'anna@test.de' },
       }),
     );
-    // POST uses handleRouteError (unlike GET), so DB errors surface as 500.
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.status).toBe('PENDING');
+    expect(body.data.id).toBe(CONTACT_ROW_ID);
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
+  });
+
+  it('409 when the contact already exists (my row is ACCEPTED)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ ...TARGET_MINI });
+    prismaMock.contact.findUnique
+      .mockResolvedValueOnce({
+        id: CONTACT_ROW_ID,
+        userId: USER_ID,
+        contactId: OTHER_ID,
+        status: 'ACCEPTED',
+        isBlocked: false,
+        isFavorite: false,
+        nickname: null,
+      }) // myRow ACCEPTED
+      .mockResolvedValueOnce(null);
+
+    const res = await POST(
+      authedRequest('/api/contacts', USER_ID, {
+        method: 'POST',
+        body: { email: 'anna@test.de' },
+      }),
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'Kontakt besteht bereits' });
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
+  });
+
+  it('mutual: a reverse PENDING auto-accepts BOTH rows and emits contact:accepted', async () => {
+    const io = installIoSpy();
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ ...TARGET_MINI }) // target lookup
+      .mockResolvedValueOnce({ ...ME_MINI }); // me, for the emit payload
+    prismaMock.contact.findUnique
+      .mockResolvedValueOnce(null) // myRow (none)
+      .mockResolvedValueOnce({
+        id: 'their-pending-row',
+        userId: OTHER_ID,
+        contactId: USER_ID,
+        status: 'PENDING',
+        isBlocked: false,
+        isFavorite: false,
+        nickname: null,
+      }); // theirRow PENDING (they already requested me)
+    prismaMock.contact.update.mockResolvedValue({ id: 'their-pending-row', status: 'ACCEPTED' });
+    prismaMock.contact.create.mockResolvedValue({
+      id: 'my-new-row',
+      userId: USER_ID,
+      contactId: OTHER_ID,
+      status: 'ACCEPTED',
+      nickname: null,
+      isBlocked: false,
+      isFavorite: false,
+      createdAt: new Date(),
+    });
+
+    const res = await POST(
+      authedRequest('/api/contacts', USER_ID, {
+        method: 'POST',
+        body: { email: 'anna@test.de' },
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.status).toBe('ACCEPTED');
+    expect(body.data.id).toBe('my-new-row');
+
+    // Both rows accepted via a transaction.
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaMock.contact.update).toHaveBeenCalledWith({
+      where: { id: 'their-pending-row' },
+      data: { status: 'ACCEPTED' },
+    });
+    expect(prismaMock.contact.create).toHaveBeenCalledWith({
+      data: { userId: USER_ID, contactId: OTHER_ID, status: 'ACCEPTED' },
+    });
+
+    // The original requester (target) is told it's accepted.
+    const events = io.emittedTo(`user:${OTHER_ID}`);
+    expect(events).toHaveLength(1);
+    expect(events[0].event).toBe('contact:accepted');
+    expect(events[0].payload).toMatchObject({
+      id: 'their-pending-row',
+      contactId: USER_ID,
+      user: ME_MINI,
+    });
+    io.restore();
+  });
+
+  it('403 when the target has blocked me (reverse row isBlocked)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ ...TARGET_MINI });
+    prismaMock.contact.findUnique
+      .mockResolvedValueOnce(null) // myRow
+      .mockResolvedValueOnce({
+        id: 'their-row',
+        userId: OTHER_ID,
+        contactId: USER_ID,
+        status: 'ACCEPTED',
+        isBlocked: true,
+        isFavorite: false,
+        nickname: null,
+      }); // theirRow blocked
+
+    const res = await POST(
+      authedRequest('/api/contacts', USER_ID, {
+        method: 'POST',
+        body: { email: 'anna@test.de' },
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'Kontaktanfrage nicht möglich' });
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
+  });
+
+  it('403 when I have blocked the target (my row isBlocked)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ ...TARGET_MINI });
+    prismaMock.contact.findUnique
+      .mockResolvedValueOnce({
+        id: CONTACT_ROW_ID,
+        userId: USER_ID,
+        contactId: OTHER_ID,
+        status: 'ACCEPTED',
+        isBlocked: true,
+        isFavorite: false,
+        nickname: null,
+      }) // myRow blocked
+      .mockResolvedValueOnce(null);
+
+    const res = await POST(
+      authedRequest('/api/contacts', USER_ID, {
+        method: 'POST',
+        body: { email: 'anna@test.de' },
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
+  });
+
+  it('500 with generic message when JSON body is malformed (handleRouteError path)', async () => {
+    const res = await POST(
+      authedRequest('/api/contacts', USER_ID, { method: 'POST', body: MALFORMED_BODY }),
+    );
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({
+      error: 'Kontakt konnte nicht hinzugefügt werden',
+    });
+  });
+
+  it('500 when create throws (handleRouteError path, NOT masked to 401)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ ...TARGET_MINI });
+    prismaMock.contact.findUnique.mockResolvedValue(null);
+    prismaMock.contact.create.mockRejectedValue(new Error('db exploded'));
+    const res = await POST(
+      authedRequest('/api/contacts', USER_ID, {
+        method: 'POST',
+        body: { email: 'anna@test.de' },
+      }),
+    );
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({
       error: 'Kontakt konnte nicht hinzugefügt werden',
@@ -376,17 +568,19 @@ describe('POST /api/contacts', () => {
   });
 
   it('add response never leaks secrets', async () => {
-    prismaMock.user.findUnique.mockResolvedValue({
-      id: OTHER_ID,
-      name: 'Anna',
-      email: 'anna@test.de',
-      avatarUrl: null,
-      statusText: null,
-    });
-    prismaMock.contact.upsert.mockResolvedValue({
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ ...TARGET_MINI })
+      .mockResolvedValueOnce({ ...ME_MINI });
+    prismaMock.contact.findUnique.mockResolvedValue(null);
+    prismaMock.contact.create.mockResolvedValue({
       id: CONTACT_ROW_ID,
+      userId: USER_ID,
       contactId: OTHER_ID,
-      contact: { id: OTHER_ID, name: 'Anna', email: 'anna@test.de', avatarUrl: null, statusText: null },
+      status: 'PENDING',
+      nickname: null,
+      isBlocked: false,
+      isFavorite: false,
+      createdAt: new Date(),
     });
     const res = await POST(
       authedRequest('/api/contacts', USER_ID, {
@@ -414,7 +608,9 @@ describe('DELETE /api/contacts/[contactId]', () => {
     expect(prismaMock.contact.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('deletes scoped to {id, userId} (tenant-scope, IDOR-safe)', async () => {
+  it('deletes scoped to {id, userId} and emits contact:removed to the peer', async () => {
+    const io = installIoSpy();
+    prismaMock.contact.findFirst.mockResolvedValue({ contactId: OTHER_ID });
     prismaMock.contact.deleteMany.mockResolvedValue({ count: 1 });
     const res = await DELETE_CONTACT(
       authedRequest(`/api/contacts/${CONTACT_ROW_ID}`, USER_ID, { method: 'DELETE' }),
@@ -425,10 +621,18 @@ describe('DELETE /api/contacts/[contactId]', () => {
     expect(prismaMock.contact.deleteMany).toHaveBeenCalledWith({
       where: { id: CONTACT_ROW_ID, userId: USER_ID },
     });
+
+    // Peer is notified (removal stays one-sided, peer keeps their own row).
+    const events = io.emittedTo(`user:${OTHER_ID}`);
+    expect(events).toHaveLength(1);
+    expect(events[0].event).toBe('contact:removed');
+    expect(events[0].payload).toEqual({ userId: USER_ID });
+    io.restore();
   });
 
-  it('still returns success when nothing was deleted (deleteMany count=0)', async () => {
-    // deleteMany never 404s — a non-existent / foreign id is silently a no-op.
+  it('returns success and emits nothing when the row does not belong to me (findFirst null)', async () => {
+    const io = installIoSpy();
+    prismaMock.contact.findFirst.mockResolvedValue(null);
     prismaMock.contact.deleteMany.mockResolvedValue({ count: 0 });
     const res = await DELETE_CONTACT(
       authedRequest('/api/contacts/foreign-id', USER_ID, { method: 'DELETE' }),
@@ -436,13 +640,15 @@ describe('DELETE /api/contacts/[contactId]', () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ data: { success: true } });
-    // Scope still includes userId so a foreign row cannot be deleted.
     expect(prismaMock.contact.deleteMany).toHaveBeenCalledWith({
       where: { id: 'foreign-id', userId: USER_ID },
     });
+    expect(io.emitted).toHaveLength(0);
+    io.restore();
   });
 
   it('500 when the DB throws (handleRouteError, not masked as 401)', async () => {
+    prismaMock.contact.findFirst.mockResolvedValue({ contactId: OTHER_ID });
     prismaMock.contact.deleteMany.mockRejectedValue(new Error('db down'));
     const res = await DELETE_CONTACT(
       authedRequest(`/api/contacts/${CONTACT_ROW_ID}`, USER_ID, { method: 'DELETE' }),
@@ -498,7 +704,7 @@ describe('PATCH /api/contacts/[contactId]', () => {
     });
   });
 
-  it('mass-assignment guard: ignores non-whitelisted fields (isBlocked, userId, contactId, id)', async () => {
+  it('mass-assignment guard: ignores non-whitelisted fields (isBlocked, status, userId, contactId, id)', async () => {
     prismaMock.contact.updateMany.mockResolvedValue({ count: 1 });
     await PATCH_CONTACT(
       authedRequest(`/api/contacts/${CONTACT_ROW_ID}`, USER_ID, {
@@ -506,6 +712,7 @@ describe('PATCH /api/contacts/[contactId]', () => {
         body: {
           nickname: 'ok',
           isBlocked: true, // not whitelisted — must be stripped
+          status: 'ACCEPTED', // not whitelisted — must be stripped
           userId: 'attacker', // must not change owner
           contactId: 'attacker-target',
           id: 'attacker-id',
@@ -516,6 +723,7 @@ describe('PATCH /api/contacts/[contactId]', () => {
     const arg = prismaMock.contact.updateMany.mock.calls[0][0];
     expect(arg.data).toEqual({ nickname: 'ok' });
     expect(arg.data).not.toHaveProperty('isBlocked');
+    expect(arg.data).not.toHaveProperty('status');
     expect(arg.data).not.toHaveProperty('userId');
     expect(arg.data).not.toHaveProperty('contactId');
     expect(arg.data).not.toHaveProperty('id');
@@ -544,7 +752,6 @@ describe('PATCH /api/contacts/[contactId]', () => {
       }),
       params({ contactId: CONTACT_ROW_ID }),
     );
-    // Auth succeeded; request.json() throws a SyntaxError → 500, not 401.
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Kontakt konnte nicht aktualisiert werden' });
   });
@@ -596,7 +803,6 @@ describe('POST /api/contacts/[contactId]/block', () => {
     );
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: 'Kontakt nicht gefunden' });
-    // Scope keeps userId so a foreign contact can't be blocked.
     expect(prismaMock.contact.updateMany).toHaveBeenCalledWith({
       where: { id: 'foreign-id', userId: USER_ID },
       data: { isBlocked: true },
@@ -640,7 +846,6 @@ describe('DELETE /api/contacts/[contactId]/block (unblock)', () => {
   });
 
   it('returns success even when no row matched (unblock never 404s, count=0)', async () => {
-    // Unlike block, unblock does NOT check result.count — always success.
     prismaMock.contact.updateMany.mockResolvedValue({ count: 0 });
     const res = await UNBLOCK_CONTACT(
       authedRequest('/api/contacts/foreign-id/block', USER_ID, { method: 'DELETE' }),

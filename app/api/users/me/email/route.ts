@@ -1,18 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuth, comparePassword, validateEmail } from '@/lib/auth';
+import { requireAuth, comparePassword, validateEmail, normalizeEmail } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 
 export async function PATCH(request: NextRequest) {
   try {
     const auth = requireAuth(request);
     const body = await request.json();
-    const newEmail = body.newEmail;
     const currentPassword = body.currentPassword;
 
-    if (typeof newEmail !== 'string' || !validateEmail(newEmail)) {
+    if (typeof body.newEmail !== 'string' || !validateEmail(normalizeEmail(body.newEmail))) {
       return NextResponse.json({ error: 'Ungültige Email-Adresse' }, { status: 400 });
     }
+
+    const newEmail = normalizeEmail(body.newEmail);
 
     const user = await prisma.user.findUnique({ where: { id: auth.userId } });
     if (!user) {

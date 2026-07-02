@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import dotenv from "dotenv";
 import { PrismaClient } from "@prisma/client";
 import { createRateLimiter, clientIp } from "./lib/rate-limit.js";
+import { joinActiveConversationRooms } from "./lib/socket-rooms.js";
 
 dotenv.config({ path: '.env.local' });
 
@@ -153,6 +154,11 @@ app.prepare().then(() => {
 
     // Join user-specific room
     socket.join(`user:${userId}`);
+
+    // Auto-join all active conversation rooms (server-authoritative, reconnect-safe).
+    // A reconnected socket gets a new id; without this it would only sit in
+    // `user:<id>` and miss `message:new` until the client re-emits conversation:join.
+    await joinActiveConversationRooms(socket, prisma, userId);
 
     // Set online in DB
     prisma.user.update({

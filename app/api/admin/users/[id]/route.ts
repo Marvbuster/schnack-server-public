@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAdminApi, adminUnauthorizedResponse } from '@/lib/admin-auth';
 import { handleRouteError, isRecordNotFound } from '@/lib/route-utils';
-import { hashPassword, validateEmail, validatePassword } from '@/lib/auth';
+import { hashPassword, validateEmail, validatePassword, normalizeEmail } from '@/lib/auth';
 
 export async function PATCH(
   request: NextRequest,
@@ -26,17 +26,18 @@ export async function PATCH(
     if (body.role === 'USER' || body.role === 'ADMIN') data.role = body.role;
 
     if (typeof body.email === 'string') {
-      if (!validateEmail(body.email)) {
+      const email = normalizeEmail(body.email);
+      if (!validateEmail(email)) {
         return NextResponse.json({ error: 'Ungültige Email-Adresse' }, { status: 400 });
       }
-      const existing = await prisma.user.findUnique({ where: { email: body.email } });
+      const existing = await prisma.user.findUnique({ where: { email } });
       if (existing && existing.id !== id) {
         return NextResponse.json(
           { error: 'Diese Email ist bereits registriert' },
           { status: 409 },
         );
       }
-      data.email = body.email;
+      data.email = email;
     }
 
     if (typeof body.password === 'string') {

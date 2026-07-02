@@ -15,8 +15,8 @@ COPY . .
 RUN npx next telemetry disable
 
 # Build-time Dummy: löst nur env("DATABASE_URL") im Prisma-Schema auf —
-# validate/generate/next build verbinden sich NICHT zur DB. Die echte URL kommt
-# zur Laufzeit (compose/Coolify); dieser Builder-Stage landet nicht im Final-Image.
+# validate/generate/next build verbinden sich NICHT zur DB. Echte URL kommt zur
+# Laufzeit (compose/Coolify); dieser Builder-Stage landet nicht im Final-Image.
 ENV DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=public"
 
 # Schema validieren
@@ -50,6 +50,9 @@ COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
 
 # Built App + Source für server.js
 COPY --from=builder /app/.next ./.next
+# Statische Assets: Next served public/ zur LAUFZEIT vom Dateisystem (nicht aus .next
+# gebündelt!) — ohne diese Zeile 404en install.sh, APK-Download & alle public/-Dateien.
+COPY --from=builder /app/public ./public
 COPY --from=builder /app/server.js ./server.js
 # server.js läuft als rohe Quelle und importiert lib/rate-limit.js zur Laufzeit.
 COPY --from=builder /app/lib ./lib

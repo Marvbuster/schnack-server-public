@@ -26,6 +26,7 @@ const {
   settingsFindUnique,
   settingsCreate,
   settingsUpsert,
+  participantFindFirst,
   uploadToS3Mock,
   getSignedDownloadUrlMock,
   listS3ObjectsMock,
@@ -35,6 +36,7 @@ const {
   userFindUnique: vi.fn(),
   userUpdate: vi.fn(),
   contactFindUnique: vi.fn(),
+  participantFindFirst: vi.fn(),
   settingsFindUnique: vi.fn(),
   settingsCreate: vi.fn(),
   settingsUpsert: vi.fn(),
@@ -49,6 +51,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     user: { findUnique: userFindUnique, update: userUpdate },
     contact: { findUnique: contactFindUnique },
+    conversationParticipant: { findFirst: participantFindFirst },
     userSettings: {
       findUnique: settingsFindUnique,
       create: settingsCreate,
@@ -131,7 +134,8 @@ describe('GET /api/users/[id]', () => {
       lastSeen: null,
       createdAt: new Date('2020-01-01'),
     });
-    contactFindUnique.mockResolvedValue({ isBlocked: true });
+    // isContact is now ACCEPTED-only; a pending row would NOT count.
+    contactFindUnique.mockResolvedValue({ status: 'ACCEPTED', isBlocked: true });
 
     const res = await getUserById(
       authedRequest('/api/users/user-2', USER_ID),
@@ -141,6 +145,8 @@ describe('GET /api/users/[id]', () => {
     const body = await res.json();
     expect(body.data.isContact).toBe(true);
     expect(body.data.isBlocked).toBe(true);
+    expect(body.data.requestPending).toBe(false);
+    expect(body.data.requestDirection).toBeNull();
     // Leak guard: select never includes password — assert the whole payload.
     const serialized = JSON.stringify(body);
     expect(serialized).not.toMatch(/password/i);
@@ -167,6 +173,62 @@ describe('GET /api/users/[id]', () => {
     const body = await res.json();
     expect(body.data.isContact).toBe(false);
     expect(body.data.isBlocked).toBe(false);
+    expect(body.data.requestPending).toBe(false);
+    expect(body.data.requestDirection).toBeNull();
+  });
+
+  it('requestPending=outgoing when my row is PENDING (isContact stays false)', async () => {
+    userFindUnique.mockResolvedValue({
+      id: OTHER_ID,
+      name: 'Anna',
+      email: 'anna@test.de',
+      avatarUrl: null,
+      statusText: null,
+      isOnline: false,
+      lastSeen: null,
+      createdAt: new Date('2020-01-01'),
+    });
+    // My own row toward them is a pending outgoing request.
+    contactFindUnique.mockResolvedValue({ status: 'PENDING', isBlocked: false });
+
+    const res = await getUserById(
+      authedRequest('/api/users/user-2', USER_ID),
+      params({ id: OTHER_ID }),
+    );
+    const body = await res.json();
+    expect(body.data.isContact).toBe(false);
+    expect(body.data.requestPending).toBe(true);
+    expect(body.data.requestDirection).toBe('outgoing');
+  });
+
+  it('requestPending=incoming when no own row but a reverse PENDING row exists', async () => {
+    userFindUnique.mockResolvedValue({
+      id: OTHER_ID,
+      name: 'Anna',
+      email: 'anna@test.de',
+      avatarUrl: null,
+      statusText: null,
+      isOnline: false,
+      lastSeen: null,
+      createdAt: new Date('2020-01-01'),
+    });
+    // myRow (first lookup) = null → fall through to reverse lookup = PENDING.
+    contactFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ status: 'PENDING', isBlocked: false });
+
+    const res = await getUserById(
+      authedRequest('/api/users/user-2', USER_ID),
+      params({ id: OTHER_ID }),
+    );
+    const body = await res.json();
+    expect(body.data.isContact).toBe(false);
+    expect(body.data.requestPending).toBe(true);
+    expect(body.data.requestDirection).toBe('incoming');
+    // The reverse lookup is scoped target→me.
+    expect(contactFindUnique).toHaveBeenLastCalledWith({
+      where: { userId_contactId: { userId: OTHER_ID, contactId: USER_ID } },
+    });
   });
 
   it('scopes the contact lookup to the requesting user (userId from token, not body)', async () => {
@@ -584,14 +646,27 @@ describe('GET /api/users/me/avatar', () => {
     expect(res.status).toBe(401);
   });
 
-  it('403 when requesting a non-contact foreign avatar (scope enforcement)', async () => {
+  it('403 when requesting a foreign avatar without contact OR shared conversation', async () => {
     contactFindUnique.mockResolvedValue(null);
+    participantFindFirst.mockResolvedValue(null); // keine gemeinsame Konversation
     const res = await getAvatar(
       authedRequest(`/api/users/me/avatar?userId=${OTHER_ID}`, USER_ID),
     );
     expect(res.status).toBe(403);
     expect((await res.json()).error).toBe('Kein Zugriff');
     expect(getSignedDownloadUrlMock).not.toHaveBeenCalled();
+  });
+
+  it('200 for a non-contact foreign avatar when sharing an active conversation (group member)', async () => {
+    contactFindUnique.mockResolvedValue(null); // kein Kontakt …
+    participantFindFirst.mockResolvedValue({ conversationId: 'shared-conv' }); // … aber gemeinsame Gruppe
+    userFindUnique.mockResolvedValue({ avatarUrl: `avatars/${OTHER_ID}/x.webp` });
+    getSignedDownloadUrlMock.mockResolvedValue('https://s3.example/signed.webp');
+    const res = await getAvatar(
+      authedRequest(`/api/users/me/avatar?userId=${OTHER_ID}`, USER_ID),
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json()).data.url).toBe('https://s3.example/signed.webp');
   });
 
   it('404 when own avatarUrl is null', async () => {

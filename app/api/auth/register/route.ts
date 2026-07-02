@@ -5,21 +5,24 @@ import {
   generateAccessToken,
   validateEmail,
   validatePassword,
+  normalizeEmail,
 } from '@/lib/auth';
 import { v4 as uuidv4 } from 'uuid';
 import { handleRouteError } from '@/lib/route-utils';
 
 export async function POST(request: NextRequest) {
   try {
-    const { email, password, name } = await request.json();
+    const { email: rawEmail, password, name } = await request.json();
 
     // Validate input
-    if (!email || !password || !name) {
+    if (!rawEmail || !password || !name) {
       return NextResponse.json(
         { error: 'Email, Passwort und Name sind erforderlich' },
         { status: 400 },
       );
     }
+
+    const email = normalizeEmail(rawEmail);
 
     if (!validateEmail(email)) {
       return NextResponse.json(

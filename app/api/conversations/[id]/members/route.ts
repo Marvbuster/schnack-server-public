@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireAuth, normalizeEmail } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { checkGroupRole } from '@/lib/group-permissions';
 
 // POST: Add members to group
 export async function POST(
@@ -11,13 +12,15 @@ export async function POST(
   try {
     const auth = requireAuth(request);
     const { id: conversationId } = await params;
-    const { userIds } = await request.json();
+    const body = await request.json();
+    const userIds: string[] = Array.isArray(body.userIds) ? body.userIds : [];
+    const emails: string[] = Array.isArray(body.emails) ? body.emails : [];
 
-    if (!Array.isArray(userIds) || userIds.length === 0) {
-      return NextResponse.json({ error: 'userIds Array erforderlich' }, { status: 400 });
+    if (userIds.length === 0 && emails.length === 0) {
+      return NextResponse.json({ error: 'userIds oder emails erforderlich' }, { status: 400 });
     }
 
-    // Verify group exists and user is admin
+    // Verify group exists
     const conversation = await prisma.conversation.findUnique({
       where: { id: conversationId },
     });
@@ -26,25 +29,34 @@ export async function POST(
       return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
     }
 
-    const requester = await prisma.conversationParticipant.findUnique({
-      where: { conversationId_userId: { conversationId, userId: auth.userId } },
-    });
-
-    if (!requester || requester.leftAt || requester.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Nur Admins können Mitglieder hinzufügen' }, { status: 403 });
+    // Permission: Admin ODER Moderator dürfen Mitglieder hinzufügen
+    const perm = await checkGroupRole(conversationId, auth.userId, 'MODERATOR');
+    if (!perm.ok) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
     }
 
-    // Add members
-    const created = [];
-    for (const userId of userIds) {
+    // E-Mails → existierende User auflösen. Gruppen-Add hat KEINE Freundschaftsanfrage
+    // (Gruppen sind anonymer) und macht den User NICHT zum Direktkontakt.
+    // Unbekannte Adressen landen in `notFound` (Teil-Erfolg statt Hard-404).
+    const notFound: string[] = [];
+    const targetIds = new Set<string>(userIds);
+    for (const email of emails) {
+      const user = await prisma.user.findUnique({ where: { email: normalizeEmail(email) }, select: { id: true } });
+      if (user) targetIds.add(user.id);
+      else notFound.push(email);
+    }
+
+    // Mitglieder hinzufügen (immer als MEMBER; bereits aktive → alreadyMembers; soft-left → re-join)
+    const addedUserIds: string[] = [];
+    const alreadyMembers: string[] = [];
+    for (const userId of targetIds) {
       const existing = await prisma.conversationParticipant.findUnique({
         where: { conversationId_userId: { conversationId, userId } },
       });
 
-      if (existing && !existing.leftAt) continue; // Already member
+      if (existing && !existing.leftAt) { alreadyMembers.push(userId); continue; }
 
       if (existing && existing.leftAt) {
-        // Re-join
         await prisma.conversationParticipant.update({
           where: { id: existing.id },
           data: { leftAt: null, role: 'MEMBER', joinedAt: new Date() },
@@ -54,13 +66,13 @@ export async function POST(
           data: { conversationId, userId, role: 'MEMBER' },
         });
       }
-      created.push(userId);
+      addedUserIds.push(userId);
     }
 
-    // System message
-    if (created.length > 0) {
+    // System message + Socket-Notify nur für tatsächlich Hinzugefügte
+    if (addedUserIds.length > 0) {
       const newUsers = await prisma.user.findMany({
-        where: { id: { in: created } },
+        where: { id: { in: addedUserIds } },
         select: { name: true },
       });
       const names = newUsers.map((u) => u.name).join(', ');
@@ -70,21 +82,20 @@ export async function POST(
           conversationId,
           senderId: auth.userId,
           type: 'TEXT',
-          content: `${names} wurde${created.length > 1 ? 'n' : ''} hinzugefügt`,
+          content: `${names} wurde${addedUserIds.length > 1 ? 'n' : ''} hinzugefügt`,
           contentType: 'system',
         },
       });
 
-      // Notify via Socket
       const io = (globalThis as any).io;
       if (io) {
-        for (const uid of created) {
+        for (const uid of addedUserIds) {
           io.to(`user:${uid}`).emit('group:member-added', { conversationId, userId: uid, addedBy: auth.userId });
         }
       }
     }
 
-    return NextResponse.json({ data: { added: created.length } });
+    return NextResponse.json({ data: { added: addedUserIds.length, addedUserIds, alreadyMembers, notFound } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

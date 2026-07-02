@@ -1,19 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { comparePassword } from '@/lib/auth';
+import { comparePassword, normalizeEmail } from '@/lib/auth';
 import { generateAdminToken, setAdminCookie } from '@/lib/admin-auth';
 import { handleRouteError } from '@/lib/route-utils';
 
 export async function POST(request: NextRequest) {
   try {
-    const { email, password } = await request.json();
+    const { email: rawEmail, password } = await request.json();
 
-    if (!email || !password) {
+    if (!rawEmail || !password) {
       return NextResponse.json(
         { error: 'E-Mail und Passwort sind erforderlich' },
         { status: 400 },
       );
     }
+
+    const email = normalizeEmail(rawEmail);
 
     const user = await prisma.user.findUnique({
       where: { email },
