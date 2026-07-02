@@ -44,6 +44,13 @@ describe('version constants', () => {
     // Sanity: a server must never demand a client newer than itself.
     expect(isRejected(API_VERSION)).toBe(false);
   });
+
+  it('API_VERSION matches package.json version (wrap must bump BOTH)', async () => {
+    // Regression: beim v0.16.0-Wrap wurde nur package.json gebumpt — lib/version.ts
+    // blieb auf 0.15.0 und Production meldete die falsche Version.
+    const pkg = await import('../package.json');
+    expect(API_VERSION).toBe(pkg.version);
+  });
 });
 
 describe('proxy() — semver gate boundary (kills < vs <= / >= vs > mutants)', () => {
