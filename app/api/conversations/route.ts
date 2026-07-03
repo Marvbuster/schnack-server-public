@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { maskPresence } from '@/lib/privacy';
 
 // GET: List conversations for current user
 export async function GET(request: NextRequest) {
@@ -18,7 +19,10 @@ export async function GET(request: NextRequest) {
               where: { leftAt: null },
               include: {
                 user: {
-                  select: { id: true, name: true, avatarUrl: true, isOnline: true, lastSeen: true },
+                  select: {
+                    id: true, name: true, avatarUrl: true, isOnline: true, lastSeen: true,
+                    settings: { select: { showOnlineStatus: true, showLastSeen: true } },
+                  },
                 },
               },
             },
@@ -55,7 +59,7 @@ export async function GET(request: NextRequest) {
         unreadCount: p.unreadCount,
         isPinned: p.isPinned,
         isMuted: p.isMuted,
-        participants: p.conversation.participants.map((pp) => pp.user),
+        participants: p.conversation.participants.map((pp) => maskPresence(pp.user)),
         createdAt: p.conversation.createdAt,
       };
     });
@@ -95,7 +99,12 @@ export async function POST(request: NextRequest) {
         participants: {
           where: { leftAt: null },
           include: {
-            user: { select: { id: true, name: true, avatarUrl: true, isOnline: true } },
+            user: {
+              select: {
+                id: true, name: true, avatarUrl: true, isOnline: true,
+                settings: { select: { showOnlineStatus: true, showLastSeen: true } },
+              },
+            },
           },
         },
       },
@@ -104,7 +113,7 @@ export async function POST(request: NextRequest) {
     if (existing) {
       const mapped = {
         ...existing,
-        participants: existing.participants.map((pp: any) => pp.user),
+        participants: existing.participants.map((pp: any) => maskPresence(pp.user)),
       };
       return NextResponse.json({ data: mapped });
     }
@@ -124,7 +133,12 @@ export async function POST(request: NextRequest) {
       include: {
         participants: {
           include: {
-            user: { select: { id: true, name: true, avatarUrl: true, isOnline: true, lastSeen: true } },
+            user: {
+              select: {
+                id: true, name: true, avatarUrl: true, isOnline: true, lastSeen: true,
+                settings: { select: { showOnlineStatus: true, showLastSeen: true } },
+              },
+            },
           },
         },
       },
@@ -141,7 +155,7 @@ export async function POST(request: NextRequest) {
       unreadCount: 0,
       isPinned: false,
       isMuted: false,
-      participants: conversation.participants.map((pp) => pp.user),
+      participants: conversation.participants.map((pp) => maskPresence(pp.user)),
       createdAt: conversation.createdAt,
     };
 

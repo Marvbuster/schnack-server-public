@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { checkGroupRole } from '@/lib/group-permissions';
+import { maskPresence } from '@/lib/privacy';
 
 // GET: Conversation detail
 export async function GET(
@@ -27,7 +28,12 @@ export async function GET(
         participants: {
           where: { leftAt: null },
           include: {
-            user: { select: { id: true, name: true, avatarUrl: true, isOnline: true } },
+            user: {
+              select: {
+                id: true, name: true, avatarUrl: true, isOnline: true,
+                settings: { select: { showOnlineStatus: true, showLastSeen: true } },
+              },
+            },
           },
         },
       },
@@ -41,7 +47,7 @@ export async function GET(
       data: {
         ...conversation,
         participants: conversation.participants.map((p) => ({
-          ...p.user,
+          ...maskPresence(p.user),
           role: p.role,
         })),
       },

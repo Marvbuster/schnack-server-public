@@ -25,12 +25,14 @@ import { EventEmitter } from 'events';
 const {
   findUniqueMock,
   findManyMock,
+  messageRecipientFindManyMock,
   createSignMock,
   readFileSyncMock,
   http2ConnectMock,
 } = vi.hoisted(() => ({
   findUniqueMock: vi.fn(),
   findManyMock: vi.fn(),
+  messageRecipientFindManyMock: vi.fn(),
   createSignMock: vi.fn(),
   readFileSyncMock: vi.fn(),
   http2ConnectMock: vi.fn(),
@@ -40,6 +42,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     user: { findUnique: findUniqueMock },
     conversationParticipant: { findMany: findManyMock },
+    messageRecipient: { findMany: messageRecipientFindManyMock },
   },
 }));
 
@@ -124,7 +127,7 @@ const APNS_ENV = {
   APNS_KEY_ID: 'KEY123',
   APNS_TEAM_ID: 'TEAM456',
   APNS_KEY_BASE64: Buffer.from('-----PRIVATE KEY-----').toString('base64'),
-  APNS_BUNDLE_ID: 'de.robware.Schnack',
+  APNS_BUNDLE_ID: 'com.example.schnack',
 } as const;
 
 /** Apply env: keys mapped to `undefined` are deleted (not set to "undefined"). */
@@ -179,6 +182,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   findUniqueMock.mockReset();
   findManyMock.mockReset();
+  messageRecipientFindManyMock.mockReset();
   createSignMock.mockReset();
   readFileSyncMock.mockReset();
   http2ConnectMock.mockReset();
@@ -340,7 +344,7 @@ describe('apns request shape & E2E payload', () => {
     expect(headers[':method']).toBe('POST');
     expect(headers[':path']).toBe('/3/device/device-token-xyz');
     expect(String(headers.authorization)).toMatch(/^bearer /);
-    expect(headers['apns-topic']).toBe('de.robware.Schnack');
+    expect(headers['apns-topic']).toBe('com.example.schnack');
     expect(headers['apns-push-type']).toBe('alert');
     expect(headers['apns-priority']).toBe('10');
     expect(headers['content-type']).toBe('application/json');
@@ -742,7 +746,7 @@ describe('fcm push request shape & E2E payload', () => {
   it('POSTs to the v1 messages:send endpoint with bearer auth and correct body', async () => {
     const fetchMock = await sendOk(PAYLOAD);
     const pushCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('messages:send'))!;
-    const [url, init] = pushCall as [string, RequestInit];
+    const [url, init] = pushCall as unknown as [string, RequestInit];
 
     expect(url).toBe('https://fcm.googleapis.com/v1/projects/proj-1/messages:send');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer access-XYZ');
@@ -760,15 +764,17 @@ describe('fcm push request shape & E2E payload', () => {
     vi.unstubAllGlobals();
   });
 
-  it('defaults messageId and senderId to empty strings when absent', async () => {
+  it('OMITS messageId when absent (no "" placeholder), senderId still defaults to ""', async () => {
+    // Spec §B3: ein leerer messageId-Platzhalter würde den Android-Handler
+    // sinnlose Delivered-POSTs mit Leerstring auslösen lassen → Feld weglassen.
     const fetchMock = await sendOk({ title: 'T', body: 'B', conversationId: 'c-1' });
     const pushCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('messages:send'))!;
-    const body = JSON.parse((pushCall[1] as RequestInit).body as string);
+    const body = JSON.parse((pushCall[1] as unknown as RequestInit).body as string);
     expect(body.message.data).toEqual({
       conversationId: 'c-1',
-      messageId: '',
       senderId: '',
     });
+    expect(body.message.data).not.toHaveProperty('messageId');
     vi.unstubAllGlobals();
   });
 
@@ -999,17 +1005,17 @@ describe('apns generateJWT — signed token internals', () => {
 // setEncoding, and the various log strings.
 // ===========================================================================
 describe('apns payload, headers & logs', () => {
-  it('apns-topic falls back to de.robware.Schnack when APNS_BUNDLE_ID is unset', async () => {
+  it('apns-topic falls back to com.example.schnack when APNS_BUNDLE_ID is unset', async () => {
     // kills 13:49 (default "") — env default actually exercised.
     setApnsEnv({ APNS_BUNDLE_ID: undefined });
     stubSign();
     const apns = await loadApns();
     const { headers } = await pushApnsOk(apns);
-    expect(headers['apns-topic']).toBe('de.robware.Schnack');
+    expect(headers['apns-topic']).toBe('com.example.schnack');
   });
 
   it('apns-topic uses a custom APNS_BUNDLE_ID verbatim (|| not &&)', async () => {
-    // With `&&` (13:19 mutant) a truthy custom id would yield 'de.robware.Schnack'
+    // With `&&` (13:19 mutant) a truthy custom id would yield 'com.example.schnack'
     // instead of the custom value → assert the custom value passes through.
     setApnsEnv({ APNS_BUNDLE_ID: 'com.custom.app' });
     stubSign();
@@ -1145,10 +1151,194 @@ describe('apns routing guard & participant query shape', () => {
             pushToken: true,
             pushPlatform: true,
             isOnline: true,
+            settings: { select: { showPushPreview: true, notificationSound: true } },
           },
         },
       },
     });
+  });
+});
+
+// ===========================================================================
+// Push-Vorschau (opt-in) — E2E: nur gespeicherter Ciphertext, nie Klartext.
+//   Default AUS → Payload byte-identisch zu heute.
+//   AN + kurz → encContent/x3dhHeader durchgereicht.
+//   AN + lang → 4-KB-Guard lässt encContent weg (generischer Fallback).
+// ===========================================================================
+describe('push content preview (opt-in encContent fan-out)', () => {
+  // Base64-Ciphertext einer Empfänger-Kopie (kein Klartext — der Server hat nie
+  // Klartext, reicht nur MessageRecipient.content durch).
+  const CIPHER = Buffer.from('nonce123456ciphertextbytesAndTag').toString('base64');
+  const X3DH = JSON.stringify({ ek: 'ephemeralPubB64', ik: 'idKeyB64', spkId: 3, otpkId: 7 });
+
+  function participant(id: string, showPushPreview: boolean, isOnline = false) {
+    return { user: { id, name: id, pushToken: `tok-${id}`, pushPlatform: 'ios', isOnline, settings: { showPushPreview } } };
+  }
+
+  // Vorschau greift nur für TEXT (Spec §5) → Standard-Payload trägt messageType TEXT.
+  const TEXT_PAYLOAD = { ...PAYLOAD, messageType: 'TEXT' };
+
+  /** Drive one fan-out push through sendPushToConversation and capture the APNs body sent to `off-1`. */
+  async function fanoutApnsBody(pushPayload: Record<string, unknown> = TEXT_PAYLOAD) {
+    const h = makeHttp2Fake();
+    http2ConnectMock.mockReturnValue(h.client);
+    findUniqueMock.mockResolvedValue({ pushToken: 'tok-off-1', pushPlatform: 'ios' });
+    const p = (await loadApns()).sendPushToConversation('conv-1', 'sender-x', pushPayload as never);
+    await flush();
+    await h.respond({ status: 200 });
+    await p;
+    const written = h.req.write.mock.calls[0][0] as string;
+    return { body: JSON.parse(written), raw: written };
+  }
+
+  it('preview OFF (default): no encContent, payload byte-identical to today', async () => {
+    setApnsEnv();
+    stubSign();
+    findManyMock.mockResolvedValue([participant('off-1', false)]);
+    const { body } = await fanoutApnsBody();
+
+    // No ciphertext lookup at all when nobody opted in.
+    expect(messageRecipientFindManyMock).not.toHaveBeenCalled();
+    expect(body).not.toHaveProperty('encContent');
+    expect(body).not.toHaveProperty('x3dhHeader');
+    // Exactly today's keys + mutable-content still 1.
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+    expect(body.aps['mutable-content']).toBe(1);
+  });
+
+  it('preview ON + short message: encContent + x3dhHeader carried, still no plaintext', async () => {
+    setApnsEnv();
+    stubSign();
+    findManyMock.mockResolvedValue([participant('off-1', true)]);
+    messageRecipientFindManyMock.mockResolvedValue([
+      { recipientId: 'off-1', content: CIPHER, x3dhHeader: X3DH },
+    ]);
+    const { body, raw } = await fanoutApnsBody();
+
+    // Ciphertext was resolved per recipient from MessageRecipient (by messageId),
+    // scoped to exactly the opt-in recipients (not every recipient of the message).
+    expect(messageRecipientFindManyMock).toHaveBeenCalledWith({
+      where: { messageId: 'msg-9', recipientId: { in: ['off-1'] } },
+      select: { recipientId: true, content: true, x3dhHeader: true },
+    });
+    expect(body.encContent).toBe(CIPHER);
+    expect(body.x3dhHeader).toBe(X3DH);
+    expect(body.aps['mutable-content']).toBe(1);
+    // Invariant: still no plaintext-secret fields (encContent is opaque ciphertext).
+    expect(raw).not.toMatch(/password|passwordHash|privateKey|private_key|ciphertext|encryptedContent|mediaKey|aesKey/i);
+  });
+
+  it('preview ON but no MessageRecipient row (legacy): generic fallback, no encContent', async () => {
+    setApnsEnv();
+    stubSign();
+    findManyMock.mockResolvedValue([participant('off-1', true)]);
+    messageRecipientFindManyMock.mockResolvedValue([]); // legacy message
+    const { body } = await fanoutApnsBody();
+    expect(body).not.toHaveProperty('encContent');
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+  });
+
+  it('preview ON + oversize ciphertext: 4KB guard drops encContent (generic fallback)', async () => {
+    setApnsEnv();
+    stubSign();
+    findManyMock.mockResolvedValue([participant('off-1', true)]);
+    messageRecipientFindManyMock.mockResolvedValue([
+      { recipientId: 'off-1', content: 'A'.repeat(4000), x3dhHeader: null },
+    ]);
+    const { body } = await fanoutApnsBody();
+    expect(body).not.toHaveProperty('encContent');
+    expect(body).not.toHaveProperty('x3dhHeader');
+    // Falls back to exactly today's payload.
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+  });
+
+  it('x3dhHeader is omitted when the MessageRecipient row has none (non-initial message)', async () => {
+    setApnsEnv();
+    stubSign();
+    findManyMock.mockResolvedValue([participant('off-1', true)]);
+    messageRecipientFindManyMock.mockResolvedValue([
+      { recipientId: 'off-1', content: CIPHER, x3dhHeader: null },
+    ]);
+    const { body } = await fanoutApnsBody();
+    expect(body.encContent).toBe(CIPHER);
+    expect(body).not.toHaveProperty('x3dhHeader');
+  });
+
+  it('media message (IMAGE) + preview ON: generic banner, NO encContent, no ciphertext lookup', async () => {
+    // Spec §5: keine Medien-Vorschau. Auch bei showPushPreview=true bleibt eine
+    // Bild-/Video-/Datei-/Game-Nachricht generisch wie heute.
+    setApnsEnv();
+    stubSign();
+    findManyMock.mockResolvedValue([participant('off-1', true)]);
+    messageRecipientFindManyMock.mockResolvedValue([
+      { recipientId: 'off-1', content: CIPHER, x3dhHeader: X3DH },
+    ]);
+    const { body } = await fanoutApnsBody({ ...PAYLOAD, messageType: 'IMAGE' });
+    // Non-TEXT → no DB roundtrip for ciphertext at all.
+    expect(messageRecipientFindManyMock).not.toHaveBeenCalled();
+    expect(body).not.toHaveProperty('encContent');
+    expect(body).not.toHaveProperty('x3dhHeader');
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+  });
+});
+
+// ===========================================================================
+// FCM — content preview: encContent/x3dhHeader in data (opt-in), guard.
+// ===========================================================================
+describe('fcm content preview (opt-in data fields)', () => {
+  const CIPHER = Buffer.from('nonce123456ciphertextbytesAndTag').toString('base64');
+  const X3DH = JSON.stringify({ ek: 'ephemeralPubB64', spkId: 3 });
+
+  async function sendFcm(payload: Record<string, unknown>) {
+    setFcmEnv();
+    stubSign();
+    const tokenRes = { ok: true, json: async () => ({ access_token: 'at', expires_in: 3600 }), text: async () => '' };
+    const pushRes = { ok: true, json: async () => ({}), text: async () => '' };
+    const fetchMock = vi.fn(async (url: string) => (String(url).includes('oauth2') ? tokenRes : pushRes));
+    vi.stubGlobal('fetch', fetchMock);
+    const fcm = await loadFcm();
+    await fcm.sendFCM('device-tok', payload as never);
+    const pushCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('messages:send'))!;
+    const body = JSON.parse((pushCall[1] as unknown as RequestInit).body as string);
+    vi.unstubAllGlobals();
+    return body;
+  }
+
+  it('OFF (default): hybrid message (notification-block + data) byte-identical to today', async () => {
+    const body = await sendFcm(PAYLOAD);
+    expect(body.message.data).toEqual({ conversationId: 'conv-1', messageId: 'msg-9', senderId: 'user-anna' });
+    // Ohne Vorschau: notification-Block wie bisher + android.notification.
+    expect(body.message.notification).toEqual({ title: 'Anna', body: 'Neue Nachricht' });
+    expect(body.message.android.notification).toEqual({ sound: 'default', channel_id: 'schnack_messages' });
+  });
+
+  it('ON + short: PURE data-message — encContent/x3dhHeader in data, NO notification key', async () => {
+    const body = await sendFcm({ ...PAYLOAD, encContent: CIPHER, x3dhHeader: X3DH });
+    expect(body.message.data.encContent).toBe(CIPHER);
+    expect(body.message.data.x3dhHeader).toBe(X3DH);
+    expect(body.message.data.senderId).toBe('user-anna');
+    // MAJOR: notification-Block muss komplett fehlen, sonst ruft Android im
+    // Hintergrund/Killed onMessageReceived nicht auf → Vorschau feuerte nie.
+    expect(body.message).not.toHaveProperty('notification');
+    expect(body.message.android).not.toHaveProperty('notification');
+    expect(body.message.android.priority).toBe('high');
+    // Runde-2-Regression: ohne notification-Block MÜSSEN Titel (Absender-/Gruppen-
+    // name) + generischer Fallback-Body in der Data-Map mitreisen — sonst zeigt
+    // der Android-Banner „Schnack" statt „Anna".
+    expect(body.message.data.title).toBe('Anna');
+    expect(body.message.data.body).toBe('Neue Nachricht');
+  });
+
+  it('ON + oversize: 4KB guard drops encContent and falls back to today\'s hybrid message', async () => {
+    const body = await sendFcm({ ...PAYLOAD, encContent: 'A'.repeat(4000), x3dhHeader: X3DH });
+    expect(body.message.data).not.toHaveProperty('encContent');
+    expect(body.message.data).not.toHaveProperty('x3dhHeader');
+    // Hybrid-Fallback exakt wie heute — auch title/body dürfen NICHT in data bleiben.
+    expect(body.message.data).not.toHaveProperty('title');
+    expect(body.message.data).not.toHaveProperty('body');
+    // Fallback == heutige Hybrid-Message (generischer Banner).
+    expect(body.message.notification).toEqual({ title: 'Anna', body: 'Neue Nachricht' });
+    expect(body.message.android.notification).toEqual({ sound: 'default', channel_id: 'schnack_messages' });
   });
 });
 
@@ -1341,5 +1531,130 @@ describe('fcm push request — android fields, method, success log', () => {
       expect.anything(),
     );
     vi.unstubAllGlobals();
+  });
+});
+
+// ===========================================================================
+// APNs — notificationSound (silent delivery, Spec §B3).
+//   Default (sound on) → aps.sound = "default" (byte-identical to today).
+//   OFF (silent)       → aps has NO `sound` field, everything else unchanged.
+//   Fan-out wires it per recipient from settings.notificationSound.
+// ===========================================================================
+describe('apns notificationSound (silent delivery)', () => {
+  /** Drive one direct push and capture the APNs body written to the device. */
+  async function pushBody(payload: Record<string, unknown>) {
+    const h = makeHttp2Fake();
+    http2ConnectMock.mockReturnValue(h.client);
+    findUniqueMock.mockResolvedValue({ pushToken: 'tok', pushPlatform: 'ios' });
+    const p = (await loadApns()).sendPushNotification('u1', payload as never);
+    await h.respond({ status: 200 });
+    await p;
+    return JSON.parse(h.req.write.mock.calls[0][0] as string);
+  }
+
+  it('sound ON (default, no silent flag): aps.sound = "default", byte-identical to today', async () => {
+    setApnsEnv();
+    stubSign();
+    const body = await pushBody(PAYLOAD);
+    expect(body.aps.sound).toBe('default');
+    expect(body.aps['mutable-content']).toBe(1);
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+  });
+
+  it('silent=true: aps carries NO sound field, everything else unchanged', async () => {
+    setApnsEnv();
+    stubSign();
+    const body = await pushBody({ ...PAYLOAD, silent: true });
+    expect(body.aps).not.toHaveProperty('sound');
+    // Alert/badge/mutable-content + routing keys unverändert (nur `sound` fällt weg).
+    expect(body.aps.alert).toEqual({ title: 'Anna', body: 'Neue Nachricht' });
+    expect(body.aps.badge).toBe(1);
+    expect(body.aps['mutable-content']).toBe(1);
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+  });
+
+  /** Drive the fan-out with a single offline recipient carrying the given settings. */
+  async function fanoutBody(notificationSound: boolean) {
+    const h = makeHttp2Fake();
+    http2ConnectMock.mockReturnValue(h.client);
+    findManyMock.mockResolvedValue([
+      { user: { id: 'off-1', name: 'A', pushToken: 'tok-off-1', pushPlatform: 'ios', isOnline: false, settings: { showPushPreview: false, notificationSound } } },
+    ]);
+    findUniqueMock.mockResolvedValue({ pushToken: 'tok-off-1', pushPlatform: 'ios' });
+    const p = (await loadApns()).sendPushToConversation('conv-1', 'sender-x', { ...PAYLOAD, messageType: 'TEXT' } as never);
+    await flush();
+    await h.respond({ status: 200 });
+    await p;
+    return JSON.parse(h.req.write.mock.calls[0][0] as string);
+  }
+
+  it('fan-out: recipient with notificationSound=false gets a silent push (no sound)', async () => {
+    setApnsEnv();
+    stubSign();
+    const body = await fanoutBody(false);
+    expect(body.aps).not.toHaveProperty('sound');
+  });
+
+  it('fan-out: recipient with notificationSound=true keeps sound "default"', async () => {
+    setApnsEnv();
+    stubSign();
+    const body = await fanoutBody(true);
+    expect(body.aps.sound).toBe('default');
+  });
+});
+
+// ===========================================================================
+// FCM — notificationSound (silent delivery, Spec §B3).
+//   OFF (default): no data.silent, channel_id "schnack_messages" (byte-identical).
+//   ON (silent):   data.silent="1" + hybrid channel_id "schnack_messages_silent".
+//   silent + preview ON: pure data-message still carries silent="1".
+// ===========================================================================
+describe('fcm notificationSound (silent delivery)', () => {
+  async function sendFcmBody(payload: Record<string, unknown>) {
+    setFcmEnv();
+    stubSign();
+    const tokenRes = { ok: true, json: async () => ({ access_token: 'at', expires_in: 3600 }), text: async () => '' };
+    const pushRes = { ok: true, json: async () => ({}), text: async () => '' };
+    const fetchMock = vi.fn(async (url: string) => (String(url).includes('oauth2') ? tokenRes : pushRes));
+    vi.stubGlobal('fetch', fetchMock);
+    const fcm = await loadFcm();
+    await fcm.sendFCM('device-tok', payload as never);
+    const pushCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('messages:send'))!;
+    const body = JSON.parse((pushCall[1] as unknown as RequestInit).body as string);
+    vi.unstubAllGlobals();
+    return body;
+  }
+
+  it('sound ON (default): no data.silent, hybrid channel_id "schnack_messages" + sound "default"', async () => {
+    const body = await sendFcmBody(PAYLOAD);
+    expect(body.message.data).not.toHaveProperty('silent');
+    // Non-Silent-Pfad byte-identisch zu heute: notification-Block trägt sound.
+    expect(body.message.android.notification).toEqual({
+      sound: 'default',
+      channel_id: 'schnack_messages',
+    });
+  });
+
+  it('silent=true (hybrid): data.silent="1" + channel_id "schnack_messages_silent", NO sound field', async () => {
+    const body = await sendFcmBody({ ...PAYLOAD, silent: true });
+    expect(body.message.data.silent).toBe('1');
+    expect(body.message.android.notification.channel_id).toBe('schnack_messages_silent');
+    // Spec §B3: im Silent-Fall KEIN sound-Feld (kein irreführendes "default").
+    expect(body.message.android.notification).not.toHaveProperty('sound');
+    expect(body.message.android.notification).toEqual({
+      channel_id: 'schnack_messages_silent',
+    });
+    // Übriges Verhalten (Hybrid-Message) unverändert.
+    expect(body.message.notification).toEqual({ title: 'Anna', body: 'Neue Nachricht' });
+    expect(body.message.data.conversationId).toBe('conv-1');
+  });
+
+  it('silent + preview ON: PURE data-message still carries silent="1"', async () => {
+    const CIPHER = Buffer.from('nonce123456ciphertextbytesAndTag').toString('base64');
+    const body = await sendFcmBody({ ...PAYLOAD, silent: true, encContent: CIPHER });
+    // Vorschau AN → reine Data-Message (kein notification-Block), silent bleibt gesetzt.
+    expect(body.message).not.toHaveProperty('notification');
+    expect(body.message.data.silent).toBe('1');
+    expect(body.message.data.encContent).toBe(CIPHER);
   });
 });

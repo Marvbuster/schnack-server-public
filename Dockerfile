@@ -14,9 +14,8 @@ COPY . .
 # Telemetry deaktivieren
 RUN npx next telemetry disable
 
-# Build-time Dummy: löst nur env("DATABASE_URL") im Prisma-Schema auf —
-# validate/generate/next build verbinden sich NICHT zur DB. Echte URL kommt zur
-# Laufzeit (compose/Coolify); dieser Builder-Stage landet nicht im Final-Image.
+# Build-time Dummy: löst nur env("DATABASE_URL") im Prisma-Schema auf — validate/
+# generate/next build verbinden sich NICHT zur DB. Echte URL kommt zur Laufzeit.
 ENV DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=public"
 
 # Schema validieren

@@ -1,5 +1,5 @@
 /** Server API version — synchron mit package.json halten (via /wrap). */
-export const API_VERSION = '0.16.2';
+export const API_VERSION = '0.18.0';
 
 /** Minimum Client-Version die der Server akzeptiert.
  *  Clients darunter bekommen 426 Upgrade Required.

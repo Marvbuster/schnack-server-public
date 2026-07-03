@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth, normalizeEmail } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { checkGroupRole } from '@/lib/group-permissions';
+import { maskPresence } from '@/lib/privacy';
 
 // POST: Add members to group
 export async function POST(
@@ -126,22 +127,28 @@ export async function GET(
       where: { conversationId, leftAt: null },
       include: {
         user: {
-          select: { id: true, name: true, email: true, avatarUrl: true, isOnline: true, lastSeen: true, statusText: true },
+          select: {
+            id: true, name: true, email: true, avatarUrl: true, isOnline: true, lastSeen: true, statusText: true,
+            settings: { select: { showOnlineStatus: true, showLastSeen: true } },
+          },
         },
       },
       orderBy: { role: 'asc' }, // ADMIN first
     });
 
-    const data = members.map((m) => ({
-      id: m.user.id,
-      name: m.user.name,
-      email: m.user.email,
-      avatarUrl: m.user.avatarUrl,
-      isOnline: m.user.isOnline,
-      statusText: m.user.statusText,
-      role: m.role,
-      joinedAt: m.joinedAt,
-    }));
+    const data = members.map((m) => {
+      const u = maskPresence(m.user);
+      return {
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        avatarUrl: u.avatarUrl,
+        isOnline: u.isOnline,
+        statusText: u.statusText,
+        role: m.role,
+        joinedAt: m.joinedAt,
+      };
+    });
 
     return NextResponse.json({ data });
   } catch {

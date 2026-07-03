@@ -166,11 +166,35 @@ app.prepare().then(() => {
       data: { isOnline: true, lastSeen: new Date() },
     }).catch(() => {});
 
-    // Broadcast online status
-    socket.broadcast.emit('user:online', {
-      userId,
-      lastSeen: new Date().toISOString()
-    });
+    // showOnlineStatus/showLastSeen EINMAL bei Connect laden + auf socket.data cachen
+    // (Presence-Broadcasts gaten; Disconnect nutzt die gecachten Werte).
+    // Fehlende Settings-Row == Default true (Schema-Default).
+    let showOnlineStatus = true;
+    let showLastSeen = true;
+    try {
+      const s = await prisma.userSettings.findUnique({
+        where: { userId },
+        select: { showOnlineStatus: true, showLastSeen: true },
+      });
+      if (s) {
+        showOnlineStatus = s.showOnlineStatus;
+        showLastSeen = s.showLastSeen;
+      }
+    } catch {}
+    socket.data.showOnlineStatus = showOnlineStatus;
+    socket.data.showLastSeen = showLastSeen;
+    // showLastSeen=false → lastSeen: null im Broadcast (Spec §B2 — sonst leakte der
+    // Presence-Kanal „zuletzt online" trotz maskierter REST-Responses).
+    const broadcastLastSeen = () =>
+      socket.data.showLastSeen ? new Date().toISOString() : null;
+
+    // Broadcast online status — nur wenn showOnlineStatus !== false.
+    if (socket.data.showOnlineStatus) {
+      socket.broadcast.emit('user:online', {
+        userId,
+        lastSeen: broadcastLastSeen()
+      });
+    }
 
     // --- Presence (Foreground/Background) ---
     socket.on('user:presence', async (data) => {
@@ -181,10 +205,12 @@ app.prepare().then(() => {
           data: { isOnline: online, lastSeen: new Date() },
         });
       } catch {}
-      socket.broadcast.emit(online ? 'user:online' : 'user:offline', {
-        userId,
-        lastSeen: new Date().toISOString()
-      });
+      if (socket.data.showOnlineStatus) {
+        socket.broadcast.emit(online ? 'user:online' : 'user:offline', {
+          userId,
+          lastSeen: broadcastLastSeen()
+        });
+      }
     });
 
     // --- Conversation rooms ---
@@ -247,28 +273,49 @@ app.prepare().then(() => {
       const { conversationId } = data;
       const now = new Date();
 
+      // showReadReceipts des Lesenden laden (Default true wenn keine Row).
+      let showReadReceipts = true;
       try {
-        // unreadCount zurücksetzen
+        const s = await prisma.userSettings.findUnique({
+          where: { userId },
+          select: { showReadReceipts: true },
+        });
+        if (s) showReadReceipts = s.showReadReceipts;
+      } catch {}
+
+      try {
+        // unreadCount + lastReadAt bleiben immer (eigener State des Readers).
         await prisma.conversationParticipant.updateMany({
           where: { conversationId, userId },
           data: { unreadCount: 0, lastReadAt: now },
         });
 
-        // Receipts als gelesen markieren
-        await prisma.messageReceipt.updateMany({
-          where: { userId, readAt: null, message: { conversationId } },
-          data: { readAt: now, deliveredAt: now },
-        });
+        if (showReadReceipts) {
+          // Receipts als gelesen markieren (+ implizit zugestellt).
+          await prisma.messageReceipt.updateMany({
+            where: { userId, readAt: null, message: { conversationId } },
+            data: { readAt: now, deliveredAt: now },
+          });
+        } else {
+          // Lesebestätigung AUS: NUR deliveredAt setzen (wo null), KEIN readAt.
+          // Delivered bleibt immer aktiv (wie WhatsApp: „zugestellt" nicht abschaltbar).
+          await prisma.messageReceipt.updateMany({
+            where: { userId, deliveredAt: null, message: { conversationId } },
+            data: { deliveredAt: now },
+          });
+        }
       } catch (err) {
         console.error('[Socket] Read update error:', err);
       }
 
-      // Alle in der Conversation benachrichtigen
-      io.to(`conversation:${conversationId}`).emit('message:read-ack', {
-        conversationId,
-        userId,
-        readAt: now.toISOString(),
-      });
+      // read-ack NUR broadcasten, wenn Lesebestätigung aktiv.
+      if (showReadReceipts) {
+        io.to(`conversation:${conversationId}`).emit('message:read-ack', {
+          conversationId,
+          userId,
+          readAt: now.toISOString(),
+        });
+      }
     });
 
     socket.on('message:edit', (data) => {
@@ -325,10 +372,12 @@ app.prepare().then(() => {
       } catch (err) {
         slog('ERROR', `Failed to set ${name} offline: ${err.message}`);
       }
-      socket.broadcast.emit('user:offline', {
-        userId,
-        lastSeen: new Date().toISOString()
-      });
+      if (socket.data.showOnlineStatus) {
+        socket.broadcast.emit('user:offline', {
+          userId,
+          lastSeen: broadcastLastSeen()
+        });
+      }
     });
   });
 

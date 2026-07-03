@@ -5,7 +5,15 @@
  * must match byte-for-byte, case-sensitive). See specs/contacts-friend-requests.md.
  */
 
-/** Public user projection embedded in contact / request DTOs (`user`). */
+import { maskPresence } from '@/lib/privacy';
+
+/**
+ * Public user projection embedded in contact / request DTOs (`user`).
+ *
+ * `settings` (showOnlineStatus/showLastSeen) is selected ONLY so the mappers can
+ * apply `maskPresence` (Spec §B2). It is stripped before serialization and never
+ * reaches the wire — see `mapContactEntry` / `mapRequestEntry`.
+ */
 export const USER_MINI_SELECT = {
   id: true,
   name: true,
@@ -14,6 +22,7 @@ export const USER_MINI_SELECT = {
   statusText: true,
   isOnline: true,
   lastSeen: true,
+  settings: { select: { showOnlineStatus: true, showLastSeen: true } },
 } as const;
 
 export type UserMini = {
@@ -24,6 +33,7 @@ export type UserMini = {
   statusText: string | null;
   isOnline: boolean;
   lastSeen: Date | null;
+  settings?: { showOnlineStatus?: boolean; showLastSeen?: boolean } | null;
 };
 
 /** A Contact row as far as the mappers care about it. */
@@ -46,7 +56,8 @@ export function mapContactEntry(row: ContactRow, user: UserMini) {
     nickname: row.nickname ?? null,
     isBlocked: row.isBlocked,
     isFavorite: row.isFavorite,
-    user,
+    // Presence-Maskierung (Spec §B2) + strippt die settings-Relation.
+    user: maskPresence(user),
   };
 }
 
@@ -63,6 +74,7 @@ export function mapRequestEntry(
     status: row.status,
     direction,
     createdAt: row.createdAt,
-    user,
+    // Presence-Maskierung (Spec §B2) + strippt die settings-Relation.
+    user: maskPresence(user),
   };
 }

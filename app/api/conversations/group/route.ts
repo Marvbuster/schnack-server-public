@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { maskPresence } from '@/lib/privacy';
 
 // POST: Create group conversation
 export async function POST(request: NextRequest) {
@@ -57,7 +58,13 @@ export async function POST(request: NextRequest) {
       include: {
         participants: {
           include: {
-            user: { select: { id: true, name: true, avatarUrl: true, isOnline: true } },
+            user: {
+              select: {
+                id: true, name: true, avatarUrl: true, isOnline: true,
+                // Nur für maskPresence (Spec §B2) — wird gestrippt, nie ausgeliefert.
+                settings: { select: { showOnlineStatus: true, showLastSeen: true } },
+              },
+            },
           },
         },
       },
@@ -73,8 +80,10 @@ export async function POST(request: NextRequest) {
       unreadCount: 0,
       isPinned: false,
       isMuted: false,
+      // maskPresence (Spec §B2) strippt settings + maskiert isOnline; Rolle bleibt.
+      // `mapped` speist Response UND den group:created-Socket-Emit → beide maskiert.
       participants: conversation.participants.map((p) => ({
-        ...p.user,
+        ...maskPresence(p.user),
         role: p.role,
       })),
       createdAt: conversation.createdAt,
