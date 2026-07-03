@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { maskPresence } from '@/lib/privacy';
 
 // GET: Public user profile
 export async function GET(
@@ -25,12 +26,16 @@ export async function GET(
         isOnline: true,
         lastSeen: true,
         createdAt: true,
+        settings: { select: { showOnlineStatus: true, showLastSeen: true } },
       },
     });
 
     if (!user) {
       return NextResponse.json({ error: 'Nutzer nicht gefunden' }, { status: 404 });
     }
+
+    // Presence maskieren + settings-Relation NICHT ausliefern.
+    const masked = maskPresence(user);
 
     // Check the relationship in my direction (accepted contact / outgoing request).
     const myRow = await prisma.contact.findUnique({
@@ -60,7 +65,7 @@ export async function GET(
 
     return NextResponse.json({
       data: {
-        ...user,
+        ...masked,
         isContact: myRow?.status === 'ACCEPTED',
         isBlocked: myRow?.isBlocked ?? false,
         requestPending,

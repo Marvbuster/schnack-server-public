@@ -190,6 +190,8 @@ describe('GET /api/contacts', () => {
       statusText: true,
       isOnline: true,
       lastSeen: true,
+      // settings nur für maskPresence (Spec §B2) — wird im Mapper gestrippt.
+      settings: { select: { showOnlineStatus: true, showLastSeen: true } },
     });
     // password / hash / keys must never be selected.
     expect(sel).not.toHaveProperty('password');
@@ -204,6 +206,65 @@ describe('GET /api/contacts', () => {
     // Auth succeeded; only the DB query failed → 500.
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Kontakte konnten nicht geladen werden' });
+  });
+});
+
+// MARK: - Presence masking (Spec §B2) — GET list
+
+describe('GET /api/contacts — presence masking (Spec §B2)', () => {
+  function contactRow(settings: unknown) {
+    return {
+      id: CONTACT_ROW_ID,
+      contactId: OTHER_ID,
+      status: 'ACCEPTED',
+      nickname: null,
+      isBlocked: false,
+      isFavorite: true,
+      contact: {
+        id: OTHER_ID,
+        name: 'Anna',
+        email: 'anna@test.de',
+        avatarUrl: null,
+        statusText: null,
+        isOnline: true,
+        lastSeen: new Date('2026-01-01T00:00:00Z'),
+        settings,
+      },
+    };
+  }
+
+  it('OFF: showOnlineStatus=false → isOnline:false; showLastSeen=false → lastSeen:null', async () => {
+    prismaMock.contact.findMany.mockResolvedValue([
+      contactRow({ showOnlineStatus: false, showLastSeen: false }),
+    ]);
+    const body = await (await GET(authedRequest('/api/contacts', USER_ID))).json();
+    expect(body.data[0].user.isOnline).toBe(false);
+    expect(body.data[0].user.lastSeen).toBeNull();
+  });
+
+  it('ON: showOnlineStatus/showLastSeen=true → presence passes through unchanged', async () => {
+    prismaMock.contact.findMany.mockResolvedValue([
+      contactRow({ showOnlineStatus: true, showLastSeen: true }),
+    ]);
+    const body = await (await GET(authedRequest('/api/contacts', USER_ID))).json();
+    expect(body.data[0].user.isOnline).toBe(true);
+    expect(body.data[0].user.lastSeen).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('DEFAULT: no settings row → presence visible (schema-default true)', async () => {
+    prismaMock.contact.findMany.mockResolvedValue([contactRow(null)]);
+    const body = await (await GET(authedRequest('/api/contacts', USER_ID))).json();
+    expect(body.data[0].user.isOnline).toBe(true);
+    expect(body.data[0].user.lastSeen).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('never leaks the settings relation on the wire', async () => {
+    prismaMock.contact.findMany.mockResolvedValue([
+      contactRow({ showOnlineStatus: false, showLastSeen: true }),
+    ]);
+    const body = await (await GET(authedRequest('/api/contacts', USER_ID))).json();
+    expect(body.data[0].user).not.toHaveProperty('settings');
+    expect(JSON.stringify(body)).not.toMatch(/showOnlineStatus|showLastSeen/);
   });
 });
 
@@ -249,6 +310,7 @@ describe('POST /api/contacts (friend request)', () => {
         statusText: true,
         isOnline: true,
         lastSeen: true,
+        settings: { select: { showOnlineStatus: true, showLastSeen: true } },
       },
     });
     expect(prismaMock.contact.create).not.toHaveBeenCalled();
@@ -592,6 +654,51 @@ describe('POST /api/contacts (friend request)', () => {
     expect(raw).not.toMatch(/password/i);
     expect(raw).not.toMatch(/passwordHash/i);
     expect(raw).not.toMatch(/privateKey/i);
+  });
+
+  it('masks MY OWN presence in the emitted contact:request (settings stripped, Spec §B2)', async () => {
+    const io = installIoSpy();
+    // clearAllMocks() does not drain the mockResolvedValueOnce queue → reset the
+    // two lookups so the once-order below is deterministic regardless of run order.
+    prismaMock.user.findUnique.mockReset();
+    prismaMock.contact.findUnique.mockReset();
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ ...TARGET_MINI }) // target lookup
+      .mockResolvedValueOnce({
+        ...ME_MINI,
+        isOnline: true,
+        lastSeen: new Date('2026-01-01T00:00:00Z'),
+        settings: { showOnlineStatus: false, showLastSeen: false },
+      }); // me — hidden presence
+    prismaMock.contact.findUnique
+      .mockResolvedValueOnce(null) // myRow
+      .mockResolvedValueOnce(null); // theirRow
+    prismaMock.contact.create.mockResolvedValue({
+      id: CONTACT_ROW_ID,
+      userId: USER_ID,
+      contactId: OTHER_ID,
+      status: 'PENDING',
+      nickname: null,
+      isBlocked: false,
+      isFavorite: false,
+      createdAt: new Date(),
+    });
+
+    await POST(
+      authedRequest('/api/contacts', USER_ID, {
+        method: 'POST',
+        body: { email: 'anna@test.de' },
+      }),
+    );
+
+    const events = io.emittedTo(`user:${OTHER_ID}`);
+    expect(events).toHaveLength(1);
+    expect(events[0].event).toBe('contact:request');
+    const emittedUser = (events[0].payload as { user: Record<string, unknown> }).user;
+    expect(emittedUser.isOnline).toBe(false);
+    expect(emittedUser.lastSeen).toBeNull();
+    expect(emittedUser).not.toHaveProperty('settings');
+    io.restore();
   });
 });
 

@@ -266,6 +266,71 @@ describe('GET /api/users/[id]', () => {
 });
 
 // =========================================================================
+// GET /api/users/[id] — presence masking (Spec §B2)
+// =========================================================================
+
+describe('GET /api/users/[id] — presence masking (Spec §B2)', () => {
+  function userRow(settings: unknown) {
+    return {
+      id: OTHER_ID,
+      name: 'Anna',
+      email: 'anna@test.de',
+      avatarUrl: null,
+      statusText: null,
+      isOnline: true,
+      lastSeen: new Date('2026-01-01T00:00:00Z'),
+      createdAt: new Date('2020-01-01'),
+      settings,
+    };
+  }
+
+  it('OFF: showOnlineStatus=false → isOnline:false; showLastSeen=false → lastSeen:null', async () => {
+    userFindUnique.mockResolvedValue(userRow({ showOnlineStatus: false, showLastSeen: false }));
+    contactFindUnique.mockResolvedValue(null);
+    const body = await (
+      await getUserById(authedRequest('/api/users/user-2', USER_ID), params({ id: OTHER_ID }))
+    ).json();
+    expect(body.data.isOnline).toBe(false);
+    expect(body.data.lastSeen).toBeNull();
+  });
+
+  it('ON: settings true → presence passes through unchanged', async () => {
+    userFindUnique.mockResolvedValue(userRow({ showOnlineStatus: true, showLastSeen: true }));
+    contactFindUnique.mockResolvedValue(null);
+    const body = await (
+      await getUserById(authedRequest('/api/users/user-2', USER_ID), params({ id: OTHER_ID }))
+    ).json();
+    expect(body.data.isOnline).toBe(true);
+    expect(body.data.lastSeen).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('DEFAULT: no settings row → presence visible (schema-default true)', async () => {
+    userFindUnique.mockResolvedValue(userRow(null));
+    contactFindUnique.mockResolvedValue(null);
+    const body = await (
+      await getUserById(authedRequest('/api/users/user-2', USER_ID), params({ id: OTHER_ID }))
+    ).json();
+    expect(body.data.isOnline).toBe(true);
+    expect(body.data.lastSeen).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('selects settings for masking but never delivers the relation on the wire', async () => {
+    userFindUnique.mockResolvedValue(userRow({ showOnlineStatus: false, showLastSeen: false }));
+    contactFindUnique.mockResolvedValue(null);
+    const res = await getUserById(
+      authedRequest('/api/users/user-2', USER_ID),
+      params({ id: OTHER_ID }),
+    );
+    const body = await res.json();
+    expect(body.data).not.toHaveProperty('settings');
+    expect(JSON.stringify(body)).not.toMatch(/showOnlineStatus|showLastSeen/);
+    // The select DOES carry the settings relation (needed to mask).
+    const sel = userFindUnique.mock.calls.at(-1)![0].select;
+    expect(sel.settings).toEqual({ select: { showOnlineStatus: true, showLastSeen: true } });
+  });
+});
+
+// =========================================================================
 // PATCH /api/users/me  (mass-assignment whitelist + tenant scope)
 // =========================================================================
 
@@ -493,6 +558,7 @@ describe('PATCH /api/users/me/settings', () => {
       showReadReceipts: true,
       notificationSound: true,
       notificationPreview: true,
+      showPushPreview: false,
       // server-only field must not be echoed:
       userId: USER_ID,
     });
@@ -510,9 +576,30 @@ describe('PATCH /api/users/me/settings', () => {
         'showLastSeen',
         'showOnlineStatus',
         'showReadReceipts',
+        'showPushPreview',
       ].sort(),
     );
     expect(body.data).not.toHaveProperty('userId');
+  });
+
+  it('accepts showPushPreview (opt-in push preview) into update/create', async () => {
+    settingsUpsert.mockResolvedValue({
+      showLastSeen: true,
+      showOnlineStatus: true,
+      showReadReceipts: true,
+      notificationSound: true,
+      notificationPreview: true,
+      showPushPreview: true,
+    });
+    await patchSettings(
+      authedRequest('/api/users/me/settings', USER_ID, {
+        method: 'PATCH',
+        body: { showPushPreview: true },
+      }),
+    );
+    const call = settingsUpsert.mock.calls[0][0];
+    expect(call.update).toEqual({ showPushPreview: true });
+    expect(call.create).toEqual({ userId: USER_ID, showPushPreview: true });
   });
 
   it('malformed JSON → 500 (json() throws SyntaxError → handleRouteError)', async () => {

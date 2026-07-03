@@ -133,6 +133,7 @@ model UserSettings {
   showReadReceipts    Boolean @default(true)
   notificationSound   Boolean @default(true)
   notificationPreview Boolean @default(true)
+  showPushPreview     Boolean @default(false) // E2E-Push-Vorschau: opt-in, Default AUS (privacy-first)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

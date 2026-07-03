@@ -302,6 +302,62 @@ describe('GET /api/conversations (list)', () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Konversationen konnten nicht geladen werden' });
   });
+
+  // ── Presence masking (Spec §B2) ─────────────────────────────────────────
+  function listRowWithParticipant(settings: unknown) {
+    return [
+      {
+        unreadCount: 0,
+        isPinned: false,
+        isMuted: false,
+        conversation: {
+          id: 'c-mask',
+          type: 'DIRECT',
+          name: null,
+          avatarUrl: null,
+          lastMessageAt: null,
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+          participants: [
+            {
+              user: {
+                id: OTHER,
+                name: 'Other',
+                avatarUrl: null,
+                isOnline: true,
+                lastSeen: new Date('2026-01-01T00:00:00Z'),
+                settings,
+              },
+            },
+          ],
+          messages: [],
+        },
+      },
+    ];
+  }
+
+  it('masking OFF: showOnlineStatus=false → isOnline:false; showLastSeen=false → lastSeen:null', async () => {
+    prismaMock.conversationParticipant.findMany.mockResolvedValue(
+      listRowWithParticipant({ showOnlineStatus: false, showLastSeen: false }),
+    );
+    const json = await (await listConversations(authedRequest('/api/conversations', ME))).json();
+    const p = json.data[0].participants[0];
+    expect(p.isOnline).toBe(false);
+    expect(p.lastSeen).toBeNull();
+    expect(p).not.toHaveProperty('settings');
+  });
+
+  it('masking ON/DEFAULT: settings true OR absent → presence passes through, settings stripped', async () => {
+    for (const settings of [{ showOnlineStatus: true, showLastSeen: true }, null]) {
+      prismaMock.conversationParticipant.findMany.mockResolvedValue(
+        listRowWithParticipant(settings),
+      );
+      const json = await (await listConversations(authedRequest('/api/conversations', ME))).json();
+      const p = json.data[0].participants[0];
+      expect(p.isOnline).toBe(true);
+      expect(p.lastSeen).toBe('2026-01-01T00:00:00.000Z');
+      expect(p).not.toHaveProperty('settings');
+    }
+  });
 });
 
 // ===========================================================================
@@ -396,6 +452,54 @@ describe('POST /api/conversations/group', () => {
     // system message written with trimmed name
     expect(prismaMock.message.create.mock.calls[0][0].data.content).toBe('Gruppe "Crew" wurde erstellt');
     expect(prismaMock.message.create.mock.calls[0][0].data.contentType).toBe('system');
+  });
+
+  it('masks participant presence in BOTH the response and the group:created emit (Spec §B2)', async () => {
+    prismaMock.user.findMany.mockResolvedValue([{ id: ME }, { id: OTHER }]);
+    prismaMock.conversation.create.mockResolvedValue({
+      id: 'g-mask',
+      type: 'GROUP',
+      name: 'Crew',
+      avatarUrl: null,
+      lastMessageAt: null,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      participants: [
+        { role: 'ADMIN', user: { id: ME, name: 'Me', avatarUrl: null, isOnline: true, settings: null } },
+        {
+          role: 'MEMBER',
+          user: {
+            id: OTHER,
+            name: 'Other',
+            avatarUrl: null,
+            isOnline: true,
+            settings: { showOnlineStatus: false, showLastSeen: false },
+          },
+        },
+      ],
+    });
+    prismaMock.message.create.mockResolvedValue({});
+
+    const res = await createGroup(
+      authedRequest('/api/conversations/group', ME, { method: 'POST', body: { name: 'Crew', participantIds: [OTHER] } }),
+    );
+    const json = await res.json();
+
+    // Response: OTHER (showOnlineStatus=false) is masked to isOnline:false, role kept.
+    const other = json.data.participants.find((p: { id: string }) => p.id === OTHER);
+    expect(other).toEqual({ id: OTHER, name: 'Other', avatarUrl: null, isOnline: false, role: 'MEMBER' });
+    expect(other).not.toHaveProperty('settings');
+    // ME (no settings) stays visible.
+    const me = json.data.participants.find((p: { id: string }) => p.id === ME);
+    expect(me.isOnline).toBe(true);
+    expect(me).not.toHaveProperty('settings');
+
+    // Socket emit carries the SAME masked payload (no settings leak).
+    const emitted = io.emittedTo(`user:${OTHER}`)[0].payload as {
+      participants: Array<Record<string, unknown>>;
+    };
+    const emittedOther = emitted.participants.find((p) => p.id === OTHER);
+    expect(emittedOther).toEqual({ id: OTHER, name: 'Other', avatarUrl: null, isOnline: false, role: 'MEMBER' });
+    expect(JSON.stringify(emitted)).not.toMatch(/showOnlineStatus|showLastSeen/);
   });
 
   it('io-undefined branch: no throw, still succeeds when global.io is absent', async () => {

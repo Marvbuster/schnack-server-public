@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
         showReadReceipts: settings.showReadReceipts,
         notificationSound: settings.notificationSound,
         notificationPreview: settings.notificationPreview,
+        showPushPreview: settings.showPushPreview,
       },
     });
   } catch (err) {
@@ -44,7 +45,7 @@ export async function PATCH(request: NextRequest) {
     const updateData: Record<string, unknown> = {};
     const allowedFields = [
       'showLastSeen', 'showOnlineStatus', 'showReadReceipts',
-      'notificationSound', 'notificationPreview',
+      'notificationSound', 'notificationPreview', 'showPushPreview',
     ];
 
     for (const field of allowedFields) {
@@ -64,6 +65,7 @@ export async function PATCH(request: NextRequest) {
         showReadReceipts: settings.showReadReceipts,
         notificationSound: settings.notificationSound,
         notificationPreview: settings.notificationPreview,
+        showPushPreview: settings.showPushPreview,
       },
     });
   } catch (err) {

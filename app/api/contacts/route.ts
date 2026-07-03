@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest, normalizeEmail } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { USER_MINI_SELECT, mapContactEntry, type UserMini } from '@/lib/contacts';
+import { maskPresence } from '@/lib/privacy';
 
 // GET: List accepted contacts
 export async function GET(request: NextRequest) {
@@ -116,7 +117,8 @@ export async function POST(request: NextRequest) {
         io.to(`user:${target.id}`).emit('contact:accepted', {
           id: theirRow.id,
           contactId: auth.userId,
-          user: me,
+          // Presence maskieren + settings strippen — nie mit ausliefern (Spec §B2).
+          user: maskPresence(me as UserMini),
         });
       }
 
@@ -138,7 +140,8 @@ export async function POST(request: NextRequest) {
           id: created.id,
           fromUserId: auth.userId,
           createdAt: created.createdAt,
-          user: me,
+          // Presence maskieren + settings strippen — nie mit ausliefern (Spec §B2).
+          user: maskPresence(me as UserMini),
         });
       }
     }

@@ -10,7 +10,7 @@ import http2 from 'http2';
 const KEY_ID = process.env.APNS_KEY_ID || '';
 const TEAM_ID = process.env.APNS_TEAM_ID || '';
 const KEY_PATH = process.env.APNS_KEY_PATH || '';
-const BUNDLE_ID = process.env.APNS_BUNDLE_ID || 'de.robware.Schnack';
+const BUNDLE_ID = process.env.APNS_BUNDLE_ID || 'com.example.schnack';
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 const APNS_HOST = IS_PRODUCTION
@@ -26,7 +26,26 @@ export interface PushPayload {
   conversationId: string;
   messageId: string;
   senderId: string;
+  // E2E-Push-Vorschau (opt-in): NUR der bereits gespeicherte Ciphertext der
+  // Empfänger-Kopie (MessageRecipient.content, Base64) — niemals Klartext.
+  // Nur gesetzt, wenn der Empfänger showPushPreview=true hat. Feldnamen
+  // cross-platform identisch (case-sensitive): encContent, x3dhHeader.
+  encContent?: string;
+  x3dhHeader?: string;
+  // Nachrichtentyp (MessageType). Vorschau NUR für TEXT — Medien (IMAGE/VIDEO/
+  // VOICE/DOCUMENT/GAME) bekommen wie heute einen generischen Banner (Spec §5).
+  // Wird nie in die Device-Payload geschrieben (nur Steuerung des Preview-Pfads).
+  messageType?: string;
+  // Stille Zustellung (Empfänger hat notificationSound=false, Spec §B3). Pro
+  // Empfänger gesetzt (wie encContent). APNs: `sound`-Feld weglassen; FCM:
+  // data.silent="1" + Silent-Channel. Nie selbst in die Payload geschrieben.
+  silent?: boolean;
 }
+
+// APNs-Payload-Limit 4 KB. Bleibt der serialisierte Payload mit encContent
+// darüber, wird encContent weggelassen (Fallback generisch). Ciphertext ist
+// NICHT kürzbar (AES-GCM-Integrität).
+const APNS_PREVIEW_MAX_BYTES = 3500;
 
 function loadKey(): string | null {
   if (apnsKey) return apnsKey;
@@ -97,13 +116,67 @@ export async function sendPushToConversation(
 ): Promise<void> {
   const participants = await prisma.conversationParticipant.findMany({
     where: { conversationId, userId: { not: excludeUserId }, leftAt: null },
-    include: { user: { select: { id: true, name: true, pushToken: true, pushPlatform: true, isOnline: true } } },
+    include: {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          pushToken: true,
+          pushPlatform: true,
+          isOnline: true,
+          settings: { select: { showPushPreview: true, notificationSound: true } },
+        },
+      },
+    },
   });
 
   const offlineUsers = participants.filter((p) => !p.user.isOnline && p.user.pushToken);
 
+  // E2E-Push-Vorschau: pro Empfänger den bereits gespeicherten Ciphertext seiner
+  // MessageRecipient-Kopie durchreichen — NUR wenn showPushPreview=true UND es
+  // sich um eine TEXT-Nachricht handelt (keine Medien-Vorschau, Spec §5). Der
+  // Server entschlüsselt nichts. Ciphertexte werden nur geladen, wenn überhaupt
+  // ein Empfänger die Vorschau aktiviert hat (Default AUS = kein DB-Roundtrip).
+  const isTextMessage = payload.messageType === 'TEXT';
+  const previewUsers = isTextMessage
+    ? offlineUsers.filter((p) => p.user.settings?.showPushPreview)
+    : [];
+  const recipientMap = new Map<string, { content: string; x3dhHeader: string | null }>();
+  if (previewUsers.length > 0 && payload.messageId) {
+    // Nur die Rows der Opt-in-Empfänger laden (nicht alle Empfänger der Nachricht).
+    const rows = await prisma.messageRecipient.findMany({
+      where: {
+        messageId: payload.messageId,
+        recipientId: { in: previewUsers.map((p) => p.user.id) },
+      },
+      select: { recipientId: true, content: true, x3dhHeader: true },
+    });
+    for (const r of rows) {
+      recipientMap.set(r.recipientId, { content: r.content, x3dhHeader: r.x3dhHeader });
+    }
+  }
+
   await Promise.allSettled(
-    offlineUsers.map((p) => sendPushNotification(p.user.id, payload)),
+    offlineUsers.map((p) => {
+      let perUserPayload = payload;
+      if (isTextMessage && p.user.settings?.showPushPreview) {
+        const row = recipientMap.get(p.user.id);
+        // Legacy-Nachrichten ohne MessageRecipient-Row → generischer Fallback.
+        if (row) {
+          perUserPayload = {
+            ...payload,
+            encContent: row.content,
+            x3dhHeader: row.x3dhHeader ?? undefined,
+          };
+        }
+      }
+      // Stille Zustellung pro Empfänger (notificationSound=false, Spec §B3) —
+      // gleiche Per-Empfänger-Mechanik wie die Vorschau. Default true = laut.
+      if (p.user.settings?.notificationSound === false) {
+        perUserPayload = { ...perUserPayload, silent: true };
+      }
+      return sendPushNotification(p.user.id, perUserPayload);
+    }),
   );
 }
 
@@ -115,7 +188,11 @@ async function sendAPNs(deviceToken: string, payload: PushPayload, host?: string
   }
   const apnsHost = host || APNS_HOST;
 
-  const apnsPayload = JSON.stringify({
+  // mutable-content: 1 wird unverändert IMMER gesetzt (wie bisher) — nötig, damit
+  // die iOS Notification Service Extension überhaupt läuft, und verhaltensneutral
+  // für Altclients ohne Extension. So bleibt der Payload bei showPushPreview=false
+  // byte-identisch zu heute.
+  const root: Record<string, unknown> = {
     aps: {
       alert: {
         title: payload.title,
@@ -128,7 +205,27 @@ async function sendAPNs(deviceToken: string, payload: PushPayload, host?: string
     conversationId: payload.conversationId,
     messageId: payload.messageId,
     senderId: payload.senderId,
-  });
+  };
+
+  // Stille Zustellung (notificationSound=false): `sound`-Feld weglassen. Ohne
+  // silent bleibt der Payload byte-identisch zu heute (sound an Originalposition).
+  if (payload.silent) {
+    delete (root.aps as Record<string, unknown>).sound;
+  }
+
+  // E2E-Push-Vorschau: gespeicherten Ciphertext (+ opaken x3dhHeader) durchreichen.
+  if (payload.encContent) {
+    root.encContent = payload.encContent;
+    if (payload.x3dhHeader) root.x3dhHeader = payload.x3dhHeader;
+    // 4-KB-Guard: sprengt der Payload das APNs-Limit → encContent weglassen
+    // (Fallback generisch, byte-identisch zu heute). Ciphertext nicht kürzen.
+    if (Buffer.byteLength(JSON.stringify(root)) > APNS_PREVIEW_MAX_BYTES) {
+      delete root.encContent;
+      delete root.x3dhHeader;
+    }
+  }
+
+  const apnsPayload = JSON.stringify(root);
 
   return new Promise((resolve) => {
     const client = http2.connect(`https://${apnsHost}`);

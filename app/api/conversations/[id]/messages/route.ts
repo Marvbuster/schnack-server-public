@@ -261,6 +261,8 @@ export async function POST(
       conversationId,
       messageId: message.id,
       senderId: auth.userId,
+      // Vorschau nur für TEXT — Medien bleiben generisch (Spec §5).
+      messageType: message.type,
     }).catch((err) => console.error('[Push] Error:', err));
 
     // Response mit Receipts laden

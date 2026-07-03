@@ -134,19 +134,28 @@ if [ "$MODE" = "2" ]; then
   ask "E-Mail für Let's-Encrypt-Hinweise (optional)" ""; ACME_EMAIL="$REPLY"
   ok "Produktion · $PUBLIC_URL"
 else
-  # Freien Port finden: ist der Wunsch-Port (Default 3000) belegt, den nächsten
-  # freien vorschlagen — sonst zeigt das Banner am Ende eine URL, hinter der ein
-  # fremder Dienst antwortet (oder docker das Publish gar nicht binden kann).
-  _p="$APP_PORT"
-  while port_busy "$_p" && [ "$_p" -lt $((APP_PORT + 100)) ]; do _p=$((_p + 1)); done
-  if [ "$_p" != "$APP_PORT" ]; then
-    info "Port $APP_PORT ist schon belegt — freier Vorschlag: $_p"
-  fi
-  ask "Port für Schnack" "$_p"; APP_PORT="$REPLY"
-  case "$APP_PORT" in *[!0-9]*|'') APP_PORT="$_p" ;; esac
-  if port_busy "$APP_PORT"; then
-    printf '  ❌ Port %s ist belegt — bitte anderen wählen.\n' "$APP_PORT" > /dev/tty
-    exit 1
+  # Bestehende Installation? Dann IHREN Port als Default behalten — der „belegte"
+  # Port ist sie ja selbst (Re-Run darf die URL nicht wandern lassen).
+  _prev_port=""
+  if [ -f "$DIR/.env" ]; then _prev_port="$(sed -n 's/^APP_PORT=//p' "$DIR/.env" | head -1)"; fi
+  if [ -n "$_prev_port" ]; then
+    ask "Port für Schnack" "$_prev_port"; APP_PORT="$REPLY"
+    case "$APP_PORT" in *[!0-9]*|'') APP_PORT="$_prev_port" ;; esac
+  else
+    # Freien Port finden: ist der Wunsch-Port (Default 3000) belegt, den nächsten
+    # freien vorschlagen — sonst zeigt das Banner am Ende eine URL, hinter der ein
+    # fremder Dienst antwortet (oder docker das Publish gar nicht binden kann).
+    _p="$APP_PORT"
+    while port_busy "$_p" && [ "$_p" -lt $((APP_PORT + 100)) ]; do _p=$((_p + 1)); done
+    if [ "$_p" != "$APP_PORT" ]; then
+      info "Port $APP_PORT ist schon belegt — freier Vorschlag: $_p"
+    fi
+    ask "Port für Schnack" "$_p"; APP_PORT="$REPLY"
+    case "$APP_PORT" in *[!0-9]*|'') APP_PORT="$_p" ;; esac
+    if port_busy "$APP_PORT"; then
+      printf '  ❌ Port %s ist belegt — bitte anderen wählen.\n' "$APP_PORT" > /dev/tty
+      exit 1
+    fi
   fi
   PUBLIC_URL="http://localhost:$APP_PORT"
   ask "Admin-E-Mail" "admin@localhost"; ADMIN_EMAIL="$REPLY"
@@ -171,6 +180,24 @@ if [ -f "$_envfile" ]; then
   ok "Bestehende Installation in ./$DIR — Secrets aus .env übernommen"
 else
   ok "JWT-, Admin- & DB-Secrets erzeugt"
+  # Verwaistes DB-Volume erkennen: Ordner/.env gelöscht, aber das Docker-Volume einer
+  # früheren Installation existiert noch (Volumes leben außerhalb des Ordners!). Die
+  # frisch generierten Zugangsdaten passen dann nicht → App crash-loopt mit P1000.
+  _proj="$(basename "$DIR" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
+  if docker volume inspect "${_proj}_db_data" >/dev/null 2>&1; then
+    printf '  ⚠ Altes Datenbank-Volume "%s_db_data" gefunden, aber keine .env dazu —\n    die neuen Zugangsdaten würden nicht zu dieser Datenbank passen.\n' "$_proj" > /dev/tty
+    if yesno "Altes Volume löschen und frisch starten? (Daten darin gehen verloren)"; then
+      docker rm -f "${_proj}-app-1" "${_proj}-db-1" "${_proj}-caddy-1" >/dev/null 2>&1 || true
+      if ! docker volume rm "${_proj}_db_data" >/dev/null 2>&1; then
+        printf '  ❌ Volume ließ sich nicht löschen. Manuell: docker volume rm %s_db_data\n' "$_proj" > /dev/tty
+        exit 1
+      fi
+      ok "Altes Volume entfernt — Datenbank wird frisch initialisiert"
+    else
+      printf '  ❌ Abbruch — sonst startet die App nicht (P1000).\n     Alte Installation sauber entfernen: docker compose down -v (im alten Ordner)\n' > /dev/tty
+      exit 1
+    fi
+  fi
 fi
 
 # --- Optional: Medien-Storage ---------------------------------------------
@@ -210,7 +237,9 @@ step "Konfiguration schreiben"
 mkdir -p "$DIR"; cd "$DIR"
 
 cat > compose.yaml <<'COMPOSE'
-name: schnack
+# Bewusst KEIN festes `name:`: Compose nimmt den Ordnernamen als Projektname.
+# Ein hartkodierter Name ließ ALLE Installationen eines Hosts dieselben
+# Container/Volumes teilen — zweite Installation überschrieb die erste (P1000).
 services:
   db:
     image: postgres:16-alpine

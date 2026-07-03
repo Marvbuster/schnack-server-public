@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { USER_MINI_SELECT, mapContactEntry, type UserMini } from '@/lib/contacts';
+import { maskPresence } from '@/lib/privacy';
 
 // POST: Accept an incoming friend request.
 //   [id] must be a PENDING row whose target (contactId) is me.
@@ -55,7 +56,8 @@ export async function POST(
         io.to(`user:${pending.userId}`).emit('contact:accepted', {
           id: pending.id,
           contactId: auth.userId,
-          user: me,
+          // Presence maskieren + settings strippen — nie mit ausliefern (Spec §B2).
+          user: maskPresence(me as UserMini),
         });
       }
     }
