@@ -18,15 +18,25 @@ export async function GET(
       where: { conversationId_userId: { conversationId, userId: auth.userId } },
     });
 
-    if (!participant || participant.leftAt) {
+    // Nur-Lese-Archiv (Spec group-join-v2 §6): Ex-Mitglieder dürfen das Detail weiter
+    // LESEN — nur die Participant-Row muss existieren (nie Mitglied → 403). Der eigene
+    // Mitgliedsstatus geht als isMember mit (Android bezieht ihn hier, LIVE-Archiv-Zustand).
+    if (!participant) {
       return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
     }
 
+    // SNAPSHOT-NÄHERUNG (Spec group-join-v2 §6): Ein Ex-Mitglied (leftAt != null) sieht
+    // nur Teilnehmer, die vor SEINEM Austritt beigetreten sind (joinedAt < leftAt). Echte
+    // historische Snapshots gibt es nicht — spätere Beitritte bleiben unsichtbar
+    // (bewusste, dokumentierte Näherung).
     const conversation = await prisma.conversation.findUnique({
       where: { id: conversationId },
       include: {
         participants: {
-          where: { leftAt: null },
+          where: {
+            leftAt: null,
+            ...(participant.leftAt != null ? { joinedAt: { lt: participant.leftAt } } : {}),
+          },
           include: {
             user: {
               select: {
@@ -46,6 +56,8 @@ export async function GET(
     return NextResponse.json({
       data: {
         ...conversation,
+        // Eigener Mitgliedsstatus: false = verlassenes Nur-Lese-Archiv (Spec §6).
+        isMember: participant.leftAt == null,
         participants: conversation.participants.map((p) => ({
           ...maskPresence(p.user),
           role: p.role,
@@ -118,51 +130,6 @@ export async function PATCH(
   }
 }
 
-// DELETE: Gruppe löschen (NUR Admin) — Hard-Delete via Cascade
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const auth = requireAuth(request);
-    const { id: conversationId } = await params;
-
-    const conversation = await prisma.conversation.findUnique({
-      where: { id: conversationId },
-    });
-
-    if (!conversation || conversation.type !== 'GROUP') {
-      return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
-    }
-
-    // Nur der Admin darf die Gruppe löschen
-    const perm = await checkGroupRole(conversationId, auth.userId, 'ADMIN');
-    if (!perm.ok) {
-      return NextResponse.json({ error: perm.error }, { status: perm.status });
-    }
-
-    // Aktive Mitglieder VOR dem Löschen einsammeln (für die Socket-Benachrichtigung).
-    const members = await prisma.conversationParticipant.findMany({
-      where: { conversationId, leftAt: null },
-      select: { userId: true },
-    });
-
-    // Hard-Delete: Cascade entfernt Participants/Messages/Media/Receipts.
-    await prisma.conversation.delete({ where: { id: conversationId } });
-
-    const io = (globalThis as any).io;
-    if (io) {
-      io.to(`conversation:${conversationId}`).emit('group:deleted', { conversationId });
-      for (const m of members) {
-        io.to(`user:${m.userId}`).emit('group:deleted', { conversationId });
-      }
-    }
-
-    return NextResponse.json({ data: { success: true } });
-  } catch (err) {
-    if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    return handleRouteError(err, 'Gruppe konnte nicht gelöscht werden');
-  }
-}
+// DELETE entfernt (Lebenszyklus-Regel 03.07.): Gruppen werden NIE explizit
+// gelöscht — sie löschen sich selbst, wenn das letzte Mitglied sie verlässt
+// (siehe leave/route.ts). tasks/active/group-join-v2.md Teil 3.

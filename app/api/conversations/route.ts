@@ -10,8 +10,11 @@ export async function GET(request: NextRequest) {
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
+    // Verlassene Gruppen bleiben als Nur-Lese-Archiv sichtbar (isMember: false) —
+    // NUR explizit ausgeblendete (hiddenAt != null) werden komplett ausgeschlossen
+    // (Spec group-join-v2 §6). Der eigene Mitgliedsstatus kommt aus leftAt.
     const participants = await prisma.conversationParticipant.findMany({
-      where: { userId: auth.userId, leftAt: null },
+      where: { userId: auth.userId, hiddenAt: null },
       include: {
         conversation: {
           include: {
@@ -59,6 +62,8 @@ export async function GET(request: NextRequest) {
         unreadCount: p.unreadCount,
         isPinned: p.isPinned,
         isMuted: p.isMuted,
+        // Eigener Mitgliedsstatus: false = verlassenes Nur-Lese-Archiv (Spec §6).
+        isMember: p.leftAt == null,
         participants: p.conversation.participants.map((pp) => maskPresence(pp.user)),
         createdAt: p.conversation.createdAt,
       };
@@ -113,6 +118,9 @@ export async function POST(request: NextRequest) {
     if (existing) {
       const mapped = {
         ...existing,
+        // Frisch erstellte/aufgerufene 1:1 → Ersteller ist Mitglied (Shape-Konsistenz
+        // zur Liste, wo isMember mitgeliefert wird — Spec §6).
+        isMember: true,
         participants: existing.participants.map((pp: any) => maskPresence(pp.user)),
       };
       return NextResponse.json({ data: mapped });
@@ -155,6 +163,8 @@ export async function POST(request: NextRequest) {
       unreadCount: 0,
       isPinned: false,
       isMuted: false,
+      // Ersteller ist Mitglied (Shape-Konsistenz zur Liste — Spec §6).
+      isMember: true,
       participants: conversation.participants.map((pp) => maskPresence(pp.user)),
       createdAt: conversation.createdAt,
     };

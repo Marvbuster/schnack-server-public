@@ -53,17 +53,32 @@ export async function createDirect(a: ReferenceUser, b: ReferenceUser): Promise<
   });
 }
 
-/** Create a group owned by `admin` with `members`. POST /api/conversations/group. */
+/**
+ * Create a group owned by `admin` with `members`. POST /api/conversations/group.
+ *
+ * REVIDIERT (Spec group-join-v2 §0.4): Die Gründung legt NUR den Gründer an; die
+ * übergebenen `members` bekommen normale GroupInvites (historyShare NONE). Damit die
+ * Szenarien wie bisher mit einer voll besetzten Gruppe weiterarbeiten (sendText/fan-out),
+ * lässt dieser Helfer jedes eingeladene Mitglied direkt annehmen (acceptInvite), bevor er
+ * zurückkehrt. Nachträgliche Beitritte in den Tests laufen weiterhin explizit über invite→accept.
+ */
 export async function createGroup(
   admin: ReferenceUser,
   members: ReferenceUser[],
   name = 'E2E Group',
 ): Promise<Conversation> {
-  return api<Conversation>('/api/conversations/group', {
+  const conv = await api<Conversation>('/api/conversations/group', {
     method: 'POST',
     token: admin.token,
     body: { name, participantIds: members.map((m) => m.id) },
   });
+  // Konsens ausnahmslos: initiale Mitglieder müssen ihre Einladung annehmen, um aktiv zu werden.
+  for (const m of members) {
+    const invites = await myInvites(m);
+    const inv = invites.find((i: any) => i.conversationId === conv.id);
+    if (inv) await acceptInvite(m, inv.id);
+  }
+  return conv;
 }
 
 // ---- Membership ----
@@ -73,17 +88,53 @@ export async function listMembers(actor: ReferenceUser, conv: Conversation): Pro
   return api<MemberDTO[]>(`/api/conversations/${conv.id}/members`, { token: actor.token });
 }
 
-/** Add members by user id. POST /api/conversations/[id]/members. */
-export async function addMembers(
+// Direkt-Add entfernt (Spec group-join-v2 §0/§2/§0.4): Mitglieder werden AUSNAHMSLOS mit
+// Zustimmung aufgenommen — Einladen → Annehmen. Auch die Gründung lädt nur ein; der
+// createGroup-Helfer oben nimmt die initialen Einladungen zur Bequemlichkeit gleich an.
+
+export type HistoryShareOpt = 'NONE' | 'LAST_100' | 'ALL';
+
+/** Invite users to a group. POST /api/conversations/[id]/invites. */
+export async function inviteToGroup(
   actor: ReferenceUser,
   conv: Conversation,
   users: ReferenceUser[],
-): Promise<{ added: number; addedUserIds: string[]; alreadyMembers: string[]; notFound: string[] }> {
-  return api(`/api/conversations/${conv.id}/members`, {
+  historyShare: HistoryShareOpt = 'NONE',
+): Promise<{ invited: number }> {
+  return api(`/api/conversations/${conv.id}/invites`, {
     method: 'POST',
     token: actor.token,
-    body: { userIds: users.map((u) => u.id) },
+    body: { userIds: users.map((u) => u.id), historyShare },
   });
+}
+
+/** The caller's open (PENDING) invitations. GET /api/invites. */
+export async function myInvites(user: ReferenceUser): Promise<any[]> {
+  return api(`/api/invites`, { token: user.token });
+}
+
+/** Pending group invites + the caller's pending history-shares. GET /api/conversations/[id]/invites. */
+export async function listInvites(
+  actor: ReferenceUser,
+  conv: Conversation,
+): Promise<{ invites: any[]; pendingShares: any[] }> {
+  return api(`/api/conversations/${conv.id}/invites`, { token: actor.token });
+}
+
+/** Accept an invitation → membership. POST /api/invites/[id]/accept. */
+export async function acceptInvite(
+  user: ReferenceUser,
+  inviteId: string,
+): Promise<{ conversationId: string }> {
+  return api(`/api/invites/${inviteId}/accept`, { method: 'POST', token: user.token });
+}
+
+/** Decline an invitation. POST /api/invites/[id]/decline. */
+export async function declineInvite(
+  user: ReferenceUser,
+  inviteId: string,
+): Promise<{ success: boolean }> {
+  return api(`/api/invites/${inviteId}/decline`, { method: 'POST', token: user.token });
 }
 
 /** Remove a member. DELETE /api/conversations/[id]/members/[uid]. */
@@ -112,10 +163,8 @@ export async function changeRole(
   });
 }
 
-/** Delete a group (admin only). DELETE /api/conversations/[id]. */
-export async function deleteGroup(actor: ReferenceUser, conv: Conversation): Promise<{ success: boolean }> {
-  return api(`/api/conversations/${conv.id}`, { method: 'DELETE', token: actor.token });
-}
+// deleteGroup entfernt (Lebenszyklus 03.07.): die DELETE-Route existiert nicht mehr —
+// Gruppen löschen sich selbst, wenn das letzte Mitglied sie verlässt (leave-Route).
 
 /** The conversation overview for a user. GET /api/conversations. */
 export async function listConversations(user: ReferenceUser): Promise<any[]> {

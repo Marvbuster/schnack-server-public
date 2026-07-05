@@ -4,7 +4,7 @@
  * Scenario authors import from here:
  *   import { ReferenceUser, freshRunId, describeE2E, SERVER_UP,
  *            createDirect, createGroup, sendText, shareImage, listConversations,
- *            addMembers, removeMember, changeRole, deleteGroup, markRead,
+ *            inviteToGroup, acceptInvite, declineInvite, removeMember, changeRole, markRead,
  *            assertDecryptsTo, assertMediaSharedCorrectly, bootstrap } from './engine';
  *
  * See specs/e2e-crypto-suite.md (Layer 2). The reference crypto is KAT-verified

@@ -768,7 +768,7 @@ describe('POST /api/admin/invites', () => {
     expect(prismaMock.invite.create).not.toHaveBeenCalled();
   });
 
-  it('201 creates invite with createdBy=admin, 7-day TTL and a public url (deterministic clock)', async () => {
+  it('201 creates invite with createdBy=admin, DEFAULT 14-day TTL and a public url (deterministic clock)', async () => {
     const prevBase = process.env.NEXT_PUBLIC_API_URL;
     delete process.env.NEXT_PUBLIC_API_URL; // pin the default base-url branch
     vi.useFakeTimers();
@@ -789,13 +789,40 @@ describe('POST /api/admin/invites', () => {
     const createArg = prismaMock.invite.create.mock.calls[0][0].data;
     expect(createArg.createdBy).toBe(ADMIN_ID);
     expect(createArg.email).toBe('a@b.de');
-    const expectedExpiry = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).getTime();
+    const expectedExpiry = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).getTime();
     expect(new Date(createArg.expiresAt).getTime()).toBe(expectedExpiry);
     expect(typeof createArg.code).toBe('string');
     expect(json.data.url).toBe(`http://localhost:3000/invite/${createArg.code}`);
 
     if (prevBase === undefined) delete process.env.NEXT_PUBLIC_API_URL;
     else process.env.NEXT_PUBLIC_API_URL = prevBase;
+  });
+
+  it('201 honours a whitelisted ttlDays (60) and ignores a bogus value (fallback 14)', async () => {
+    vi.useFakeTimers();
+    const now = new Date('2026-06-24T00:00:00Z');
+    vi.setSystemTime(now);
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.invite.findFirst.mockResolvedValue(null);
+    prismaMock.invite.create.mockImplementation(async ({ data }: any) => ({ id: 'inv1', ...data }));
+
+    // gewählte 60 Tage
+    const res60 = await invitesPOST(
+      adminCookieRequest('/api/admin/invites', ADMIN_ID, { method: 'POST', body: { email: 'a@b.de', ttlDays: 60 } }),
+    );
+    expect(res60.status).toBe(201);
+    let arg = prismaMock.invite.create.mock.calls[0][0].data;
+    expect(new Date(arg.expiresAt).getTime()).toBe(now.getTime() + 60 * 24 * 60 * 60 * 1000);
+
+    // krummer Wert (999) → Fallback auf Default 14
+    prismaMock.invite.create.mockClear();
+    const resBogus = await invitesPOST(
+      adminCookieRequest('/api/admin/invites', ADMIN_ID, { method: 'POST', body: { email: 'c@b.de', ttlDays: 999 } }),
+    );
+    expect(resBogus.status).toBe(201);
+    arg = prismaMock.invite.create.mock.calls[0][0].data;
+    expect(new Date(arg.expiresAt).getTime()).toBe(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+    vi.useRealTimers();
   });
 
   it('500 on malformed JSON', async () => {

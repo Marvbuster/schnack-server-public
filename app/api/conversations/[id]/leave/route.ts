@@ -28,14 +28,25 @@ export async function POST(
       return NextResponse.json({ error: 'Du bist kein Mitglied dieser Gruppe' }, { status: 400 });
     }
 
-    // Gründer-Schutz: der Gründer kann die Gruppe nur verlassen, wenn es noch einen
-    // WEITEREN aktiven Admin gibt — sonst stünde die Gruppe ohne Admin da.
-    if (conversation.createdBy === auth.userId) {
+    // Lebenszyklus §7 (REVIDIERT 04.07.): Leave löscht NIE — auch das letzte
+    // Mitglied verlässt normal und behält sein Server-Archiv (die Cascade hätte
+    // sonst auch die Archive aller FRÜHER Ausgetretenen zerstört). Die endgültige
+    // Löschung passiert in der hide-Route, sobald ALLE Rows leftAt+hiddenAt haben.
+    // Admin-Regel: Admin darf nur gehen, wenn ein weiterer Admin bleibt — AUSSER
+    // er ist das letzte verbliebene aktive Mitglied.
+    const activeOthers = await prisma.conversationParticipant.count({
+      where: { conversationId, leftAt: null, userId: { not: auth.userId } },
+    });
+
+    if (activeOthers > 0 && participant.role === 'ADMIN') {
       const otherAdmins = await prisma.conversationParticipant.count({
         where: { conversationId, leftAt: null, role: 'ADMIN', userId: { not: auth.userId } },
       });
       if (otherAdmins === 0) {
-        return NextResponse.json({ error: 'Bestimme zuerst einen anderen Admin, bevor du die Gruppe verlässt.' }, { status: 400 });
+        return NextResponse.json(
+          { error: 'Bestimme zuerst einen anderen Admin, bevor du die Gruppe verlässt.' },
+          { status: 400 },
+        );
       }
     }
 
@@ -44,34 +55,6 @@ export async function POST(
       where: { id: participant.id },
       data: { leftAt: new Date() },
     });
-
-    // Verlässt ein ADMIN und bleibt KEIN weiterer Admin: Nachfolger befördern —
-    // bevorzugt den ältesten MODERATOR, sonst das älteste verbleibende Mitglied.
-    if (participant.role === 'ADMIN') {
-      const remainingAdmins = await prisma.conversationParticipant.count({
-        where: { conversationId, leftAt: null, role: 'ADMIN' },
-      });
-      if (remainingAdmins === 0) {
-        const moderators = await prisma.conversationParticipant.findMany({
-          where: { conversationId, leftAt: null, role: 'MODERATOR' },
-          orderBy: { joinedAt: 'asc' },
-          take: 1,
-        });
-        const successor = moderators[0] ?? (
-          await prisma.conversationParticipant.findMany({
-            where: { conversationId, leftAt: null },
-            orderBy: { joinedAt: 'asc' },
-            take: 1,
-          })
-        )[0];
-        if (successor) {
-          await prisma.conversationParticipant.update({
-            where: { id: successor.id },
-            data: { role: 'ADMIN' },
-          });
-        }
-      }
-    }
 
     // System message
     const user = await prisma.user.findUnique({

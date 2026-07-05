@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 import { sendPushToConversation } from '@/lib/push';
-import { handleRouteError } from '@/lib/route-utils';
+import { handleRouteError, isValidIdentityKey } from '@/lib/route-utils';
 
 // GET: Paginated messages for conversation (cursor-based)
 // Per-Recipient E2E: Returns the requesting user's own ciphertext
@@ -22,14 +22,28 @@ export async function GET(
       where: { conversationId_userId: { conversationId, userId: auth.userId } },
     });
 
-    if (!participant || participant.leftAt) {
+    // Nur-Lese-Archiv (Spec group-join-v2 §6): Ex-Mitglieder (leftAt != null) dürfen die
+    // Historie weiter LESEN — nur die Participant-Row muss existieren (nie Mitglied → 403).
+    // Neugerät = leerer Client-Cache, deshalb darf der Server das Archiv nicht verweigern.
+    // Der Schreib-Pfad (POST) bleibt für Ex-Mitglieder gesperrt.
+    if (!participant) {
       return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
     }
+
+    // FREEZE (Spec group-join-v2 §6): Ex-Mitglieder (leftAt != null) sehen NUR die
+    // Historie VOR ihrem Austritt (createdAt < leftAt), gemergt mit dem before-Cursor
+    // (beide Obergrenzen gelten → die frühere gewinnt).
+    const isExMember = participant.leftAt != null;
+    const upperBounds: number[] = [];
+    if (before) upperBounds.push(new Date(before).getTime());
+    if (isExMember) upperBounds.push((participant.leftAt as Date).getTime());
+    const createdAtFilter =
+      upperBounds.length > 0 ? { lt: new Date(Math.min(...upperBounds)) } : undefined;
 
     const messages = await prisma.message.findMany({
       where: {
         conversationId,
-        ...(before ? { createdAt: { lt: new Date(before) } } : {}),
+        ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
       },
       orderBy: { createdAt: 'desc' },
       take: limit + 1,
@@ -53,13 +67,19 @@ export async function GET(
         isEdited: true,
         isDeleted: true,
         createdAt: true,
-        receipts: {
-          select: { userId: true, deliveredAt: true, readAt: true },
-        },
+        // FREEZE (Spec §6): für Ex-Mitglieder KEINE receipts — der Häkchen-Zustand nach
+        // dem Austritt geht sie nichts an; das Archiv zeigt eigene Nachrichten als „gesendet".
+        ...(isExMember
+          ? {}
+          : {
+              receipts: {
+                select: { userId: true, deliveredAt: true, readAt: true },
+              },
+            }),
         // Per-Recipient: eigenen Ciphertext holen
         recipients: {
           where: { recipientId: auth.userId },
-          select: { content: true, encMediaKey: true, x3dhHeader: true },
+          select: { content: true, encMediaKey: true, x3dhHeader: true, senderIdentityKey: true },
           take: 1,
         },
         media: {
@@ -81,6 +101,8 @@ export async function GET(
         content: rec?.content ?? msg.content,
         encMediaKey: rec?.encMediaKey ?? null,
         x3dh: rec?.x3dhHeader ? JSON.parse(rec.x3dhHeader) : null,
+        // Encryptor-Pubkey dieser Row (specs/e2e-multidevice-history.md §3) — null bei Alt-Nachrichten.
+        senderIdentityKey: rec?.senderIdentityKey ?? null,
         recipients: undefined,
       };
     });
@@ -89,7 +111,10 @@ export async function GET(
       data: data.reverse(),
       pagination: {
         hasMore,
-        nextCursor: hasMore ? raw[0].createdAt.toISOString() : null,
+        // "before"-Pagination: der Cursor MUSS die ÄLTESTE Nachricht der Seite sein
+        // (orderBy createdAt desc → raw[last]). raw[0] wäre die NEUESTE und würde jede
+        // Folgeseite (before=nextCursor) um limit-1 Nachrichten überlappen lassen.
+        nextCursor: hasMore ? raw[raw.length - 1].createdAt.toISOString() : null,
       },
     });
   } catch (err) {
@@ -108,15 +133,19 @@ export async function POST(
   try {
     const auth = requireAuth(request);
     const { id: conversationId } = await params;
-    const body = await request.json();
 
+    // Serverseitige Erzwingung (Spec group-join-v2 §6): wer die Gruppe verlassen
+    // hat (leftAt != null) oder nie Mitglied war (keine Row), darf NICHT senden —
+    // 403 VOR jeder Verarbeitung. Der Lese-/Delivered-Pfad bleibt (Archiv lesbar).
     const participant = await prisma.conversationParticipant.findUnique({
       where: { conversationId_userId: { conversationId, userId: auth.userId } },
     });
 
     if (!participant || participant.leftAt) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return NextResponse.json({ error: 'Du bist kein Mitglied dieser Gruppe' }, { status: 403 });
     }
+
+    const body = await request.json();
 
     const hasRecipients = Array.isArray(body.recipients) && body.recipients.length > 0;
 
@@ -125,6 +154,18 @@ export async function POST(
       e2e: hasRecipients,
       recipients: hasRecipients ? body.recipients.length : 0,
     });
+
+    // Format-Guard: senderIdentityKey (falls gesetzt) muss ein valider 32B-Base64-Pubkey sein.
+    if (hasRecipients) {
+      for (const r of body.recipients as { senderIdentityKey?: string }[]) {
+        if (r.senderIdentityKey != null && !isValidIdentityKey(r.senderIdentityKey)) {
+          return NextResponse.json(
+            { error: 'senderIdentityKey muss ein Base64-kodierter 32-Byte-Pubkey sein' },
+            { status: 400 }
+          );
+        }
+      }
+    }
 
     // Transaction: Message + MessageRecipient Rows
     const message = await prisma.$transaction(async (tx) => {
@@ -152,13 +193,15 @@ export async function POST(
       if (hasRecipients) {
         await tx.messageRecipient.createMany({
           data: body.recipients.map(
-            (r: { userId: string; content: string; encMediaKey?: string; x3dh?: unknown }) => ({
+            (r: { userId: string; content: string; encMediaKey?: string; x3dh?: unknown; senderIdentityKey?: string }) => ({
               messageId: msg.id,
               recipientId: r.userId,
               content: r.content,
               encMediaKey: r.encMediaKey ?? null,
               // X3DH Initial-Header (Spec §3.7) opak als JSON persistieren; nur in Initial-Message gesetzt.
               x3dhHeader: r.x3dh != null ? JSON.stringify(r.x3dh) : null,
+              // Encryptor-Pubkey dieser Row (specs/e2e-multidevice-history.md §3).
+              senderIdentityKey: r.senderIdentityKey ?? null,
             }),
           ),
         });
@@ -228,6 +271,7 @@ export async function POST(
           content: string;
           encMediaKey?: string;
           x3dh?: unknown;
+          senderIdentityKey?: string;
         }[]) {
           if (r.userId === auth.userId) continue;
           const perUserPayload = {
@@ -235,6 +279,7 @@ export async function POST(
             content: r.content,
             encMediaKey: r.encMediaKey ?? null,
             x3dh: r.x3dh ?? null,
+            senderIdentityKey: r.senderIdentityKey ?? null,
             tempId: body.tempId,
             media: mediaItems,
           };
@@ -289,9 +334,10 @@ export async function POST(
       : null;
     const senderContent = senderRecipient?.content ?? fullMessage?.content;
     const senderEncMediaKey = senderRecipient?.encMediaKey ?? null;
+    const senderIdentityKey = senderRecipient?.senderIdentityKey ?? null;
 
     return NextResponse.json({
-      data: { ...fullMessage, content: senderContent, encMediaKey: senderEncMediaKey },
+      data: { ...fullMessage, content: senderContent, encMediaKey: senderEncMediaKey, senderIdentityKey },
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {

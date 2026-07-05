@@ -47,6 +47,18 @@ enum ContactStatus {
   ACCEPTED
 }
 
+enum GroupInviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+enum HistoryShare {
+  NONE
+  LAST_100
+  ALL
+}
+
 // ===========================================
 // USER & AUTH
 // ===========================================
@@ -80,6 +92,7 @@ model User {
   keyBackup      KeyBackup?
   gamesAsBlack   GameSession[]   @relation("GameBlack")
   gamesAsWhite   GameSession[]   @relation("GameWhite")
+  broadcasts     BroadcastRecipient[]
 
   @@index([email])
   @@index([isOnline])
@@ -212,9 +225,30 @@ model Conversation {
   participants ConversationParticipant[]
   messages     Message[]
   gameSessions GameSession[]
+  groupInvites GroupInvite[]
 
   @@index([lastMessageAt])
   @@index([type])
+}
+
+// Gruppen-Einladung mit Zustimmung (specs/group-join-v2.md §1). Mitgliedschaft
+// entsteht NUR durch Accept — die Einladung erzeugt KEINEN ConversationParticipant.
+model GroupInvite {
+  id              String            @id @default(uuid())
+  conversationId  String
+  invitedUserId   String
+  invitedBy       String
+  historyShare    HistoryShare      @default(NONE)
+  status          GroupInviteStatus @default(PENDING)
+  createdAt       DateTime          @default(now())
+  respondedAt     DateTime?
+  historySharedAt DateTime? // Einlader-Gerät hat den Re-Encrypt abgeschlossen
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, invitedUserId]) // Re-Invite nach Decline = Row-Update zurück auf PENDING
+  @@index([invitedUserId, status])
+  @@index([invitedBy, status])
 }
 
 model ConversationParticipant {
@@ -228,6 +262,9 @@ model ConversationParticipant {
   isPinned       Boolean   @default(false)
   unreadCount    Int       @default(0)
   lastReadAt     DateTime?
+  // Verlassene Gruppe aus dem eigenen Verlauf entfernt (Spec group-join-v2 §6).
+  // Nur setzbar wenn leftAt != null; Conversations-GET schließt diese Rows aus.
+  hiddenAt       DateTime?
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -285,6 +322,10 @@ model MessageRecipient {
   content     String  @db.Text
   encMediaKey String? @db.Text
   x3dhHeader  String? @db.Text // Opaker JSON-Blob (X3DH Initial-Message-Header §3.7), nur in Initial-Message gesetzt
+  // Identity-Pubkey (Base64, 32B Curve25519) des VERSCHLÜSSLERS dieser Row zur Sendezeit.
+  // Normal: der Sender; bei History-Share: der Einlader/Sharer. Empfänger nutzt ihn für
+  // ECDH(myPriv, encryptorPub) → übersteht Rotation des Verschlüsslers (specs/e2e-multidevice-history.md §3).
+  senderIdentityKey String? @db.Text
 
   message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
 
@@ -357,4 +398,37 @@ model GameSession {
   whitePlayer  User         @relation("GameWhite", fields: [playerWhite], references: [id])
 
   @@index([conversationId, status])
+}
+
+// ===========================================
+// BROADCAST (Admin-Ankündigungen — bewusst NICHT E2E, Server ist Autor)
+// Komplett getrennt vom Message-System (kein MessageRecipient, keine Krypto).
+// Siehe specs/admin-broadcast.md.
+// ===========================================
+
+model Broadcast {
+  id        String    @id @default(uuid())
+  title     String
+  content   String
+  linkUrl   String?
+  linkLabel String?
+  expiresAt DateTime?
+  createdBy String
+  createdAt DateTime  @default(now())
+
+  recipients BroadcastRecipient[]
+}
+
+model BroadcastRecipient {
+  id          String    @id @default(uuid())
+  broadcastId String
+  userId      String
+  readAt      DateTime?
+  dismissedAt DateTime?
+
+  broadcast Broadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([broadcastId, userId])
+  @@index([userId])
 }

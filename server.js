@@ -214,7 +214,20 @@ app.prepare().then(() => {
     });
 
     // --- Conversation rooms ---
-    socket.on('conversation:join', (conversationId) => {
+    // Socket-Hygiene (Spec group-join-v2 §6): nur AKTIVE Mitglieder (leftAt null)
+    // dürfen dem Live-Room beitreten. Ex-Mitglieder sehen ihr Archiv nur noch über
+    // REST-Reads — ihr Verlauf ist beim Austritt eingefroren, keine Live-Events mehr.
+    socket.on('conversation:join', async (conversationId) => {
+      try {
+        const p = await prisma.conversationParticipant.findUnique({
+          where: { conversationId_userId: { conversationId, userId } },
+          select: { leftAt: true },
+        });
+        if (!p || p.leftAt) return;
+      } catch (err) {
+        console.error('[Socket] join membership check failed:', err);
+        return;
+      }
       socket.join(`conversation:${conversationId}`);
     });
 
@@ -272,6 +285,19 @@ app.prepare().then(() => {
     socket.on('message:read', async (data) => {
       const { conversationId } = data;
       const now = new Date();
+
+      // Socket-Hygiene (Spec group-join-v2 §6): Ex-Mitglieder (leftAt != null) setzen
+      // KEINE Receipts und bekommen KEIN read-ack — ihr Archiv ist eingefroren.
+      try {
+        const membership = await prisma.conversationParticipant.findUnique({
+          where: { conversationId_userId: { conversationId, userId } },
+          select: { leftAt: true },
+        });
+        if (!membership || membership.leftAt) return;
+      } catch (err) {
+        console.error('[Socket] read membership check failed:', err);
+        return;
+      }
 
       // showReadReceipts des Lesenden laden (Default true wenn keine Row).
       let showReadReceipts = true;
@@ -342,7 +368,23 @@ app.prepare().then(() => {
     });
 
     // --- Typing ---
-    socket.on('typing:start', (data) => {
+    // Socket-Hygiene (Spec group-join-v2 §6): Ex-Mitglieder (leftAt != null) senden
+    // keine Tipp-Indikatoren mehr — nicht relayen. Ein findUnique je Event genügt.
+    async function isActiveMember(conversationId) {
+      try {
+        const p = await prisma.conversationParticipant.findUnique({
+          where: { conversationId_userId: { conversationId, userId } },
+          select: { leftAt: true },
+        });
+        return !!p && !p.leftAt;
+      } catch (err) {
+        console.error('[Socket] typing membership check failed:', err);
+        return false;
+      }
+    }
+
+    socket.on('typing:start', async (data) => {
+      if (!(await isActiveMember(data.conversationId))) return;
       socket.to(`conversation:${data.conversationId}`).emit('typing:update', {
         conversationId: data.conversationId,
         userId,
@@ -350,7 +392,8 @@ app.prepare().then(() => {
       });
     });
 
-    socket.on('typing:stop', (data) => {
+    socket.on('typing:stop', async (data) => {
+      if (!(await isActiveMember(data.conversationId))) return;
       socket.to(`conversation:${data.conversationId}`).emit('typing:update', {
         conversationId: data.conversationId,
         userId,

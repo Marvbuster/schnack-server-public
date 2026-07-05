@@ -12,6 +12,7 @@
 import { io, type Socket } from 'socket.io-client';
 import crypto from 'node:crypto';
 import { api, BASE_URL } from './server';
+import { createUserViaInvite } from '../../helpers/invite';
 import {
   generateIdentityKeyPair,
   b64,
@@ -67,15 +68,22 @@ export class ReferenceUser {
 
   // ---- Registration ----
 
-  /** POST /api/auth/register → stores id + server-issued JWT. */
+  /**
+   * Create the account via the invite flow → stores id + server-issued JWT.
+   *
+   * Registrierung ist invite-only (/api/auth/register → 403), daher legt der geteilte
+   * Helper eine Invite-Zeile an, löst sie ein und loggt ein. Das Token stammt weiterhin
+   * vom Server (kein lokales Signieren → kein JWT_SECRET-Mismatch).
+   */
   async register(password = 'TestPass123'): Promise<RegisteredUser> {
-    const data = await api<{ token: string; user: RegisteredUser }>('/api/auth/register', {
-      method: 'POST',
-      body: { email: this.email, password, name: this.role },
+    const created = await createUserViaInvite(BASE_URL, {
+      email: this.email,
+      password,
+      name: this.role,
     });
-    this.id = data.user.id;
-    this.token = data.token;
-    return data.user;
+    this.id = created.user.id;
+    this.token = created.token;
+    return created.user as RegisteredUser;
   }
 
   /**

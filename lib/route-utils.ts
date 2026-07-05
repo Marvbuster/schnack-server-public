@@ -17,3 +17,21 @@ export function isRecordNotFound(err: unknown): boolean {
     (err as { code?: unknown }).code === 'P2025'
   );
 }
+
+/**
+ * Validiert den Encryptor-Identity-Pubkey einer MessageRecipient-Row:
+ * Base64, das EXAKT 32 Bytes (Curve25519-Pubkey) dekodiert. Verhindert, dass
+ * beliebige Blobs als `senderIdentityKey` persistiert werden
+ * (specs/e2e-multidevice-history.md §3.2). Der Server bleibt blind — er prüft
+ * nur das FORMAT, nicht die kryptografische Gültigkeit.
+ */
+export function isValidIdentityKey(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length === 0) return false;
+  try {
+    const buf = Buffer.from(value, 'base64');
+    // Re-Encode-Abgleich (padding-agnostisch) fängt Nicht-Base64-Müll ab.
+    return buf.length === 32 && buf.toString('base64').replace(/=+$/, '') === value.replace(/=+$/, '');
+  } catch {
+    return false;
+  }
+}

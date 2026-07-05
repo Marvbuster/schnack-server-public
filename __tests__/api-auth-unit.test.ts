@@ -98,175 +98,57 @@ afterEach(() => {
 // MARK: - POST /api/auth/register
 // ===========================================================================
 
-describe('POST /api/auth/register', () => {
-  it('400 when email/password/name missing — exact message', async () => {
-    const res = await registerPOST(
-      makeRequest('/api/auth/register', { method: 'POST', body: { email: 'a@b.de' } }),
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({
-      error: 'Email, Passwort und Name sind erforderlich',
-    });
-    // short-circuit: never hits the DB
-    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
-    expect(prismaMock.user.create).not.toHaveBeenCalled();
-  });
-
-  it('400 on invalid email — exact message', async () => {
-    const res = await registerPOST(
-      makeRequest('/api/auth/register', {
-        method: 'POST',
-        body: { email: 'not-an-email', password: 'Password1', name: 'X' },
-      }),
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Ungültige Email-Adresse' });
-    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
-  });
-
-  it('400 password too short — verbatim validatePassword message', async () => {
-    const res = await registerPOST(
-      makeRequest('/api/auth/register', {
-        method: 'POST',
-        body: { email: 'a@b.de', password: 'Ab1', name: 'X' },
-      }),
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({
-      error: 'Passwort muss mindestens 8 Zeichen lang sein',
-    });
-  });
-
-  it('400 password without uppercase — verbatim message', async () => {
-    const res = await registerPOST(
-      makeRequest('/api/auth/register', {
-        method: 'POST',
-        body: { email: 'a@b.de', password: 'password1', name: 'X' },
-      }),
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({
-      error: 'Passwort braucht mindestens einen Großbuchstaben',
-    });
-  });
-
-  it('400 password without digit — verbatim message', async () => {
-    const res = await registerPOST(
-      makeRequest('/api/auth/register', {
-        method: 'POST',
-        body: { email: 'a@b.de', password: 'PasswordX', name: 'X' },
-      }),
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({
-      error: 'Passwort braucht mindestens eine Zahl',
-    });
-  });
-
-  it('409 when email already registered — exact message, no create', async () => {
-    prismaMock.user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.de' });
-    const res = await registerPOST(
-      makeRequest('/api/auth/register', {
-        method: 'POST',
-        body: { email: 'a@b.de', password: 'Password1', name: 'X' },
-      }),
-    );
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({
-      error: 'Diese Email ist bereits registriert',
-    });
-    expect(prismaMock.user.create).not.toHaveBeenCalled();
-  });
-
-  it('happy path: 200, hashes password, uuid refreshToken, TTL math, no leak', async () => {
-    prismaMock.user.findUnique.mockResolvedValue(null);
-    // The route uses a `select` without `password`; mirror that in the mock.
-    const createdUser = {
-      id: 'new-user-id',
-      email: 'a@b.de',
-      name: 'Alice',
-      avatarUrl: null,
-      statusText: null,
-      createdAt: FIXED_NOW,
-    };
-    prismaMock.user.create.mockResolvedValue(createdUser);
-    prismaMock.refreshToken.create.mockResolvedValue({});
-
+// Registrierung ist invite-only (specs/registration-invite-only.md): der Handler
+// antwortet konsistent 403 INVITE_ONLY — VOR jeder Verarbeitung, ohne den Body zu
+// lesen, ohne DB-Zugriff und ohne Token-Ausgabe. Die frühere offene Register-Logik
+// (Validierung, uniqueness, create, TTL-Mathematik) existiert nicht mehr.
+describe('POST /api/auth/register (invite-only: permanently disabled)', () => {
+  it('403 INVITE_ONLY — exact body, no DB access, no token issued', async () => {
     const res = await registerPOST(
       makeRequest('/api/auth/register', {
         method: 'POST',
         body: { email: 'a@b.de', password: 'Password1', name: 'Alice' },
       }),
     );
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
     const json = await res.json();
-
-    // The user object echoed back must be the select-shaped one (no password).
-    // (Date fields serialize to ISO strings through JSON.)
-    expect(json.data.user).toEqual({
-      ...createdUser,
-      createdAt: FIXED_NOW.toISOString(),
-    });
-    expect(json.data.token).toBeTypeOf('string');
-    expect(json.data.refreshToken).toBe('fixed-refresh-token-uuid');
+    expect(json).toEqual({ error: 'Registrierung nur per Einladung', code: 'INVITE_ONLY' });
+    // Kein Token / keine User-Daten geleakt.
+    expect(json.data).toBeUndefined();
+    expect(json.token).toBeUndefined();
     assertNoSecretLeak(json);
-
-    // create() stored a REAL bcrypt hash, not the cleartext password.
-    const createArg = prismaMock.user.create.mock.calls[0][0];
-    expect(createArg.data.password).not.toBe('Password1');
-    expect(createArg.data.password).toMatch(/^\$2[aby]\$/); // bcrypt prefix
-    // select must NOT request the password column back
-    expect(createArg.select.password).toBeUndefined();
-    expect(createArg.data.settings).toEqual({ create: {} });
-
-    // refreshToken TTL: expiresAt = now + 2592000s (default).
-    const rtArg = prismaMock.refreshToken.create.mock.calls[0][0];
-    expect(rtArg.data.token).toBe('fixed-refresh-token-uuid');
-    expect(rtArg.data.userId).toBe('new-user-id');
-    expect((rtArg.data.expiresAt as Date).getTime()).toBe(
-      FIXED_NOW.getTime() + REFRESH_TTL_DEFAULT * 1000,
-    );
+    // Kein einziger DB-Aufruf: der Invite-Gate greift vor jeder Verarbeitung.
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    expect(prismaMock.refreshToken.create).not.toHaveBeenCalled();
   });
 
-  it('honors JWT_REFRESH_TTL env override in TTL math', async () => {
-    process.env.JWT_REFRESH_TTL = '60';
-    prismaMock.user.findUnique.mockResolvedValue(null);
-    prismaMock.user.create.mockResolvedValue({
-      id: 'u', email: 'a@b.de', name: 'A', avatarUrl: null, statusText: null, createdAt: FIXED_NOW,
-    });
-    prismaMock.refreshToken.create.mockResolvedValue({});
+  it('403 regardless of input — missing, invalid and "already registered" all 403 (no 400/409)', async () => {
+    const bodies: unknown[] = [
+      { email: 'a@b.de' }, // fehlende Felder → früher 400
+      { email: 'not-an-email', password: 'Password1', name: 'X' }, // ungültig → früher 400
+      { email: 'a@b.de', password: 'weak', name: 'X' }, // schwaches PW → früher 400
+      { email: 'a@b.de', password: 'Password1', name: 'X' }, // "existiert" → früher 409
+    ];
+    // Selbst wenn ein User "existiert", darf kein 409-Pfad mehr erreicht werden.
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.de' });
 
-    await registerPOST(
-      makeRequest('/api/auth/register', {
-        method: 'POST',
-        body: { email: 'a@b.de', password: 'Password1', name: 'A' },
-      }),
-    );
-    const rtArg = prismaMock.refreshToken.create.mock.calls[0][0];
-    expect((rtArg.data.expiresAt as Date).getTime()).toBe(
-      FIXED_NOW.getTime() + 60 * 1000,
-    );
+    for (const body of bodies) {
+      const res = await registerPOST(makeRequest('/api/auth/register', { method: 'POST', body }));
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('INVITE_ONLY');
+    }
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 
-  it('500 when prisma throws — masked generic message, no internals leaked', async () => {
-    prismaMock.user.findUnique.mockResolvedValue(null);
-    prismaMock.user.create.mockRejectedValue(new Error('db boom secret-detail'));
-    const res = await registerPOST(
-      makeRequest('/api/auth/register', {
-        method: 'POST',
-        body: { email: 'a@b.de', password: 'Password1', name: 'A' },
-      }),
-    );
-    expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Registrierung fehlgeschlagen' });
-  });
-
-  it('500 on malformed JSON body (request.json throws) — generic message', async () => {
+  it('403 without reading the request body (malformed JSON still 403, never 500)', async () => {
     const res = await registerPOST(
       makeRequest('/api/auth/register', { method: 'POST', body: MALFORMED_BODY }),
     );
-    expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Registrierung fehlgeschlagen' });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('INVITE_ONLY');
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 });
 

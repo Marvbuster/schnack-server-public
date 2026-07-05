@@ -7,6 +7,7 @@ const NAV_ITEMS = [
   { href: '/admin', label: 'Dashboard' },
   { href: '/admin/invites', label: 'Einladungen' },
   { href: '/admin/users', label: 'Benutzer' },
+  { href: '/admin/broadcasts', label: 'Broadcast' },
 ];
 
 export function AdminShell({ email, children }: { email: string; children: React.ReactNode }) {

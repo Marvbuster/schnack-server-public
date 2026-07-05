@@ -18,24 +18,27 @@ export async function GET(
     // Message finden die dieses Medium enthält
     let conversationId: string | null = null;
     let messageType: string | null = null;
+    let messageCreatedAt: Date | null = null;
 
     // 1. Legacy: mediaUrl auf Message
     const message = await prisma.message.findFirst({
       where: { mediaUrl: mediaId },
-      select: { conversationId: true, type: true },
+      select: { conversationId: true, type: true, createdAt: true },
     });
     if (message) {
       conversationId = message.conversationId;
       messageType = message.type;
+      messageCreatedAt = message.createdAt;
     } else {
       // 2. Multi-Image: MessageMedia
       const media = await prisma.messageMedia.findFirst({
         where: { imageId: mediaId },
-        select: { message: { select: { conversationId: true, type: true } } },
+        select: { message: { select: { conversationId: true, type: true, createdAt: true } } },
       });
       if (media) {
         conversationId = media.message.conversationId;
         messageType = media.message.type;
+        messageCreatedAt = media.message.createdAt;
       }
     }
 
@@ -53,7 +56,17 @@ export async function GET(
       },
     });
 
-    if (!participant || participant.leftAt) {
+    // Nur-Lese-Archiv (Spec group-join-v2 §6): Ex-Mitglieder dürfen weiter LADEN —
+    // nur die Participant-Row muss existieren (nie Mitglied → 403). FREEZE: für
+    // leftAt != null nur Medien aus Nachrichten VOR dem Austritt (createdAt < leftAt);
+    // spätere Medien (nach dem Verlassen entstanden) → 403.
+    if (!participant) {
+      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+    }
+    if (
+      participant.leftAt != null &&
+      !(messageCreatedAt != null && messageCreatedAt < participant.leftAt)
+    ) {
       return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
     }
 

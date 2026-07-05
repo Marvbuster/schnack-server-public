@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+import { createUserViaInvite } from './helpers/invite';
 
 // Integration tests — require running server: docker-compose up -d && npm run dev
 
@@ -31,80 +32,58 @@ async function authedApi(path: string, options?: RequestInit) {
 }
 
 describe('Auth API', () => {
-  it('POST /api/auth/register — creates user', async () => {
-    const { status, data } = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD, name: TEST_NAME }),
+  // Registrierung ist invite-only: /api/auth/register ist dauerhaft deaktiviert (403).
+  // Der Account, den die login/me/refresh/logout-Tests unten nutzen, wird über den
+  // Invite-Flow (createUserViaInvite) angelegt — dem EINZIGEN Registrierungsweg.
+  beforeAll(async () => {
+    const created = await createUserViaInvite(BASE_URL, {
+      email: TEST_EMAIL,
+      password: TEST_PASSWORD,
+      name: TEST_NAME,
     });
-
-    expect(status).toBe(200);
-    expect(data.data.token).toBeTruthy();
-    expect(data.data.refreshToken).toBeTruthy();
-    expect(data.data.user.email).toBe(TEST_EMAIL);
-    expect(data.data.user.name).toBe(TEST_NAME);
-
-    authToken = data.data.token;
-    refreshToken = data.data.refreshToken;
-    userId = data.data.user.id;
+    authToken = created.token;
+    refreshToken = created.refreshToken;
+    userId = created.user.id;
   });
 
-  it('POST /api/auth/register — rejects duplicate', async () => {
+  it('POST /api/auth/register — is disabled (403 INVITE_ONLY): no user, no token', async () => {
     const { status, data } = await api('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email: `reg-${Date.now()}@test.de`, password: TEST_PASSWORD, name: TEST_NAME }),
+    });
+
+    expect(status).toBe(403);
+    expect(data.code).toBe('INVITE_ONLY');
+    expect(data.error).toBe('Registrierung nur per Einladung');
+    // Nichts wurde angelegt: kein Token, kein User im Body.
+    expect(data.data).toBeUndefined();
+    expect(data.token).toBeUndefined();
+    expect(data.refreshToken).toBeUndefined();
+  });
+
+  it('POST /api/auth/register — 403 BEFORE any validation (missing/invalid input still 403)', async () => {
+    // Auf dem alten offenen Endpunkt wären das 400er — der Invite-Gate greift davor.
+    const missing = await api('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'x' }),
+    });
+    expect(missing.status).toBe(403);
+    expect(missing.data.code).toBe('INVITE_ONLY');
+
+    const invalid = await api('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'not-an-email', password: 'weak', name: '' }),
+    });
+    expect(invalid.status).toBe(403);
+    expect(invalid.data.code).toBe('INVITE_ONLY');
+
+    // Selbst eine bereits registrierte E-Mail führt nicht mehr zu 409, sondern 403.
+    const dupe = await api('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD, name: 'Dupe' }),
     });
-    expect(status).toBe(409);
-    expect(data.error).toContain('bereits registriert');
-  });
-
-  it('POST /api/auth/register — validates input', async () => {
-    const { status: s1 } = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: TEST_EMAIL }),
-    });
-    expect(s1).toBe(400);
-
-    const { status: s2 } = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: 'nope', password: 'Test1234', name: 'X' }),
-    });
-    expect(s2).toBe(400);
-
-    const { status: s3 } = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: 'new@t.de', password: 'weak', name: 'X' }),
-    });
-    expect(s3).toBe(400);
-
-    // Missing name
-    const { status: s4 } = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: `name-${Date.now()}@t.de`, password: TEST_PASSWORD }),
-    });
-    expect(s4).toBe(400);
-
-    // Password without uppercase
-    const { status: s5 } = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: `lc-${Date.now()}@t.de`, password: 'test1234', name: 'X' }),
-    });
-    expect(s5).toBe(400);
-
-    // Password without digit
-    const { status: s6 } = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: `nd-${Date.now()}@t.de`, password: 'TestTest', name: 'X' }),
-    });
-    expect(s6).toBe(400);
-  });
-
-  it('POST /api/auth/register — never leaks password hash in response', async () => {
-    const { status, data } = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: `leak-${Date.now()}@test.de`, password: TEST_PASSWORD, name: 'Leak' }),
-    });
-    expect(status).toBe(200);
-    expect(data.data.user.password).toBeUndefined();
+    expect(dupe.status).toBe(403);
+    expect(dupe.data.code).toBe('INVITE_ONLY');
   });
 
   it('POST /api/auth/login — authenticates', async () => {
@@ -194,13 +173,10 @@ describe('Auth API', () => {
   });
 
   it('POST /api/auth/refresh — old token is revoked after rotation (no reuse)', async () => {
-    // Fresh user so we control the token lifecycle in isolation
+    // Fresh user so we control the token lifecycle in isolation (via invite flow).
     const email = `rot-${Date.now()}@test.de`;
-    const reg = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password: TEST_PASSWORD, name: 'Rot' }),
-    });
-    const original = reg.data.data.refreshToken;
+    const reg = await createUserViaInvite(BASE_URL, { email, password: TEST_PASSWORD, name: 'Rot' });
+    const original = reg.refreshToken;
 
     // First rotation succeeds
     const first = await api('/api/auth/refresh', {

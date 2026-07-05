@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+import { createUserViaInvite } from './helpers/invite';
 
 // Integration tests — require running server: docker-compose up -d && npm run dev (PORT 3003)
-// Self-contained: registers its own fresh users instead of depending on drift-prone seed data.
+// Self-contained: creates its own fresh users via the invite flow (register is invite-only,
+// 403) instead of depending on drift-prone seed data.
 
 const BASE_URL = 'http://localhost:3003';
 
@@ -12,6 +14,7 @@ const PASSWORD = 'Test1234';
 let robinToken = '';
 let annaToken = '';
 let maxToken = '';
+let benToken = '';
 let robinId = '';
 let annaId = '';
 let maxId = '';
@@ -32,33 +35,30 @@ async function api(path: string, token: string, options?: RequestInit) {
 
 async function register(label: string) {
   const email = `conv-${label}-${RUN}@test.de`;
-  const res = await fetch(`${BASE_URL}/api/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD, name: `Conv ${label}` }),
+  const created = await createUserViaInvite(BASE_URL, {
+    email,
+    password: PASSWORD,
+    name: `Conv ${label}`,
   });
-  const json = await res.json();
-  if (res.status !== 200 || !json?.data?.token) {
-    throw new Error(`register(${label}) failed: ${res.status} ${JSON.stringify(json)}`);
-  }
-  return { token: json.data.token as string, id: json.data.user.id as string };
+  return { token: created.token, id: created.user.id };
 }
 
 describe('Conversations + Messages API', () => {
   beforeAll(async () => {
-    const robin = await register('robin');
+    // Parallel anlegen: 4 Accounts über den Invite-Flow (Prisma-Insert + redeem + login).
+    const [robin, anna, max, ben] = await Promise.all([
+      register('robin'),
+      register('anna'),
+      register('max'),
+      register('ben'),
+    ]);
     robinToken = robin.token;
     robinId = robin.id;
-
-    const anna = await register('anna');
     annaToken = anna.token;
     annaId = anna.id;
-
-    const max = await register('max');
     maxToken = max.token;
     maxId = max.id;
-
-    const ben = await register('ben');
+    benToken = ben.token;
     benId = ben.id;
   });
 
@@ -255,7 +255,10 @@ describe('Conversations + Messages API', () => {
 
   let groupId = '';
 
-  it('POST /api/conversations/group — creates group, creator is ADMIN', async () => {
+  // REVIDIERT (Spec group-join-v2 §0.4): Gründung legt NUR den Gründer (ADMIN) an; die
+  // übergebenen participantIds bekommen normale GroupInvites (historyShare NONE). Für den
+  // Rest der Suite nehmen anna + max ihre Einladung direkt an → volle Mitgliedschaft.
+  it('POST /api/conversations/group — founder-only ADMIN; initial members are invited (accept → join)', async () => {
     const { status, data } = await api('/api/conversations/group', robinToken, {
       method: 'POST',
       body: JSON.stringify({ name: 'Test Group', participantIds: [annaId, maxId] }),
@@ -263,10 +266,21 @@ describe('Conversations + Messages API', () => {
     expect(status).toBe(200);
     expect(data.data.type).toBe('GROUP');
     expect(data.data.name).toBe('Test Group');
-    expect(data.data.participants).toHaveLength(3);
-    const creator = data.data.participants.find((p: { id: string }) => p.id === robinId);
-    expect(creator.role).toBe('ADMIN');
+    // Nur der Gründer ist Teilnehmer; anna/max sind (noch) nur eingeladen.
+    expect(data.data.participants).toHaveLength(1);
+    expect(data.data.participants[0].id).toBe(robinId);
+    expect(data.data.participants[0].role).toBe('ADMIN');
+    expect(data.data.isMember).toBe(true);
     groupId = data.data.id;
+
+    // anna + max nehmen ihre Gründungs-Einladung an → Mitgliedschaft (ersetzt den Direkt-Add).
+    for (const token of [annaToken, maxToken]) {
+      const list = await api('/api/invites', token);
+      const inv = list.data.data.find((i: { conversationId: string }) => i.conversationId === groupId);
+      expect(inv, 'invite from group creation present').toBeTruthy();
+      const accept = await api(`/api/invites/${inv.id}/accept`, token, { method: 'POST' });
+      expect(accept.status).toBe(200);
+    }
   });
 
   it('POST /api/conversations/group — rejects empty name (400)', async () => {
@@ -277,20 +291,26 @@ describe('Conversations + Messages API', () => {
     expect(status).toBe(400);
   });
 
-  it('POST /api/conversations/group — rejects no participants (400)', async () => {
-    const { status } = await api('/api/conversations/group', robinToken, {
+  it('POST /api/conversations/group — empty participantIds → 200 solo group (founder only)', async () => {
+    const { status, data } = await api('/api/conversations/group', robinToken, {
       method: 'POST',
       body: JSON.stringify({ name: 'Lonely', participantIds: [] }),
     });
-    expect(status).toBe(400);
+    expect(status).toBe(200);
+    expect(data.data.participants).toHaveLength(1);
+    expect(data.data.participants[0].id).toBe(robinId);
+    expect(data.data.isMember).toBe(true);
   });
 
-  it('POST /api/conversations/group — rejects unknown participant (404)', async () => {
-    const { status } = await api('/api/conversations/group', robinToken, {
+  it('POST /api/conversations/group — unknown participant is silently ignored (founder-only group)', async () => {
+    const { status, data } = await api('/api/conversations/group', robinToken, {
       method: 'POST',
       body: JSON.stringify({ name: 'Ghosts', participantIds: ['00000000-0000-0000-0000-000000000000'] }),
     });
-    expect(status).toBe(404);
+    // Kein 404 mehr: unbekannte IDs werden — wie im Invite-Pfad — still gefiltert.
+    expect(status).toBe(200);
+    expect(data.data.participants).toHaveLength(1);
+    expect(data.data.participants[0].id).toBe(robinId);
   });
 
   // ─── PATCH /api/conversations/:id (group admin) ─────────────────────────────
@@ -320,48 +340,67 @@ describe('Conversations + Messages API', () => {
     expect(status).toBe(404);
   });
 
-  // ─── POST /api/conversations/:id/members ────────────────────────────────────
+  // ─── Gruppen-Einladung (Zustimmungs-Flow, Spec group-join-v2 — ersetzt Direkt-Add) ─
 
-  it('POST /:id/members — admin adds member', async () => {
-    const { status, data } = await api(`/api/conversations/${groupId}/members`, robinToken, {
+  it('POST /:id/invites — admin invites a member (KEINE Mitgliedschaft durch die Einladung)', async () => {
+    const { status, data } = await api(`/api/conversations/${groupId}/invites`, robinToken, {
       method: 'POST',
-      body: JSON.stringify({ userIds: [benId] }),
+      body: JSON.stringify({ userIds: [benId], historyShare: 'NONE' }),
     });
     expect(status).toBe(200);
-    expect(data.data.added).toBe(1);
+    expect(data.data.invited).toBe(1);
+
+    // Invariante: die Einladung legt KEINEN Participant an — ben ist noch kein Mitglied.
+    const members = await api(`/api/conversations/${groupId}/members`, robinToken);
+    expect(members.data.data.map((m: { id: string }) => m.id)).not.toContain(benId);
   });
 
-  it('POST /:id/members — adding existing member is a no-op (added: 0)', async () => {
-    const { status, data } = await api(`/api/conversations/${groupId}/members`, robinToken, {
+  it('POST /:id/invites — bereits aktives Mitglied wird ignoriert (invited: 0)', async () => {
+    // anna ist seit der Gruppenerstellung Mitglied.
+    const { status, data } = await api(`/api/conversations/${groupId}/invites`, robinToken, {
       method: 'POST',
-      body: JSON.stringify({ userIds: [benId] }),
+      body: JSON.stringify({ userIds: [annaId] }),
     });
     expect(status).toBe(200);
-    expect(data.data.added).toBe(0);
+    expect(data.data.invited).toBe(0);
   });
 
-  it('POST /:id/members — non-admin cannot add (403)', async () => {
-    const { status } = await api(`/api/conversations/${groupId}/members`, annaToken, {
+  it('POST /:id/invites — non-admin/moderator cannot invite (403)', async () => {
+    const { status } = await api(`/api/conversations/${groupId}/invites`, annaToken, {
       method: 'POST',
       body: JSON.stringify({ userIds: [maxId] }),
     });
     expect(status).toBe(403);
   });
 
-  it('POST /:id/members — empty userIds (400)', async () => {
-    const { status } = await api(`/api/conversations/${groupId}/members`, robinToken, {
+  it('POST /:id/invites — malformed userIds (400)', async () => {
+    const { status } = await api(`/api/conversations/${groupId}/invites`, robinToken, {
       method: 'POST',
-      body: JSON.stringify({ userIds: [] }),
+      body: JSON.stringify({ userIds: 'nope' }),
     });
     expect(status).toBe(400);
   });
 
-  it('GET /:id/members — lists members for participant', async () => {
+  it('GET /api/invites + accept — ben tritt via Zustimmung bei', async () => {
+    const list = await api('/api/invites', benToken);
+    expect(list.status).toBe(200);
+    const invite = list.data.data.find((i: { conversationId: string }) => i.conversationId === groupId);
+    expect(invite).toBeTruthy();
+    expect(invite.groupName).toBeTruthy();
+    expect(invite.invitedByName).toBeTruthy();
+
+    const accept = await api(`/api/invites/${invite.id}/accept`, benToken, { method: 'POST' });
+    expect(accept.status).toBe(200);
+    expect(accept.data.data.conversationId).toBe(groupId);
+  });
+
+  it('GET /:id/members — listet Mitglieder inkl. des beigetretenen ben', async () => {
     const { status, data } = await api(`/api/conversations/${groupId}/members`, annaToken);
     expect(status).toBe(200);
     expect(Array.isArray(data.data)).toBe(true);
-    // After adding ben the group has 4 members; all carry a role.
+    // Nach ben's Beitritt hat die Gruppe 4 Mitglieder; alle tragen eine Rolle.
     expect(data.data.length).toBeGreaterThanOrEqual(4);
+    expect(data.data.map((m: { id: string }) => m.id)).toContain(benId);
     expect(data.data.every((m: { role: string }) => typeof m.role === 'string')).toBe(true);
   });
 
@@ -394,5 +433,68 @@ describe('Conversations + Messages API', () => {
       method: 'POST',
     });
     expect(status).toBe(404);
+  });
+
+  // ─── Verlassene Gruppe: isMember-Archiv, Send-Sperre, hide (Spec group-join-v2 §6) ─
+  // max hat die Gruppe oben verlassen (leftAt gesetzt) — bleibt aber Nur-Lese-Archiv.
+
+  it('GET /api/conversations — verlassene Gruppe erscheint als Archiv mit isMember:false', async () => {
+    const { status, data } = await api('/api/conversations', maxToken);
+    expect(status).toBe(200);
+    const conv = data.data.find((c: { id: string }) => c.id === groupId);
+    expect(conv).toBeTruthy();
+    expect(conv.isMember).toBe(false);
+  });
+
+  it('GET /api/conversations — aktives Mitglied sieht dieselbe Gruppe mit isMember:true', async () => {
+    const { data } = await api('/api/conversations', robinToken);
+    const conv = data.data.find((c: { id: string }) => c.id === groupId);
+    expect(conv).toBeTruthy();
+    expect(conv.isMember).toBe(true);
+  });
+
+  it('POST /messages — verlassenes Mitglied darf nicht mehr senden (403)', async () => {
+    const { status, data } = await api(`/api/conversations/${groupId}/messages`, maxToken, {
+      method: 'POST',
+      body: JSON.stringify({ content: 'gehoere-nicht-mehr-dazu', contentType: 'e2e' }),
+    });
+    expect(status).toBe(403);
+    expect(data.error).toBe('Du bist kein Mitglied dieser Gruppe');
+  });
+
+  it('POST /:id/hide — aktives Mitglied kann nicht ausblenden (400, Verlasse zuerst)', async () => {
+    const { status, data } = await api(`/api/conversations/${groupId}/hide`, robinToken, {
+      method: 'POST',
+    });
+    expect(status).toBe(400);
+    expect(data.error).toBe('Verlasse die Gruppe zuerst');
+  });
+
+  it('POST /:id/hide — 404 ohne eigene Participant-Row (Fremder)', async () => {
+    const stranger = await register('hide-stranger');
+    const { status } = await api(`/api/conversations/${groupId}/hide`, stranger.token, {
+      method: 'POST',
+    });
+    expect(status).toBe(404);
+  });
+
+  it('POST /:id/hide — 401 ohne Token', async () => {
+    const res = await fetch(`${BASE_URL}/api/conversations/${groupId}/hide`, { method: 'POST' });
+    expect(res.status).toBe(401);
+  });
+
+  it('POST /:id/hide — verlassenes Mitglied blendet aus (200, idempotent) → GET schließt sie aus', async () => {
+    const first = await api(`/api/conversations/${groupId}/hide`, maxToken, { method: 'POST' });
+    expect(first.status).toBe(200);
+    expect(first.data.data.success).toBe(true);
+
+    // Idempotent: nochmaliges Ausblenden bleibt 200 success.
+    const second = await api(`/api/conversations/${groupId}/hide`, maxToken, { method: 'POST' });
+    expect(second.status).toBe(200);
+    expect(second.data.data.success).toBe(true);
+
+    // Nach dem Ausblenden ist die Gruppe komplett aus max' Liste verschwunden.
+    const list = await api('/api/conversations', maxToken);
+    expect(list.data.data.some((c: { id: string }) => c.id === groupId)).toBe(false);
   });
 });

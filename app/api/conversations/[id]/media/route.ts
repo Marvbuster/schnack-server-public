@@ -18,16 +18,27 @@ export async function GET(
       where: { conversationId_userId: { conversationId, userId: auth.userId } },
     });
 
-    if (!participant || participant.leftAt) {
+    // Nur-Lese-Archiv (Spec group-join-v2 §6): Ex-Mitglieder dürfen die Mediengalerie
+    // weiter LESEN — nur die Participant-Row muss existieren (nie Mitglied → 403).
+    if (!participant) {
       return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
     }
+
+    // FREEZE (Spec group-join-v2 §6): Ex-Mitglieder (leftAt != null) sehen NUR Medien
+    // aus der Historie VOR ihrem Austritt (createdAt < leftAt), gemergt mit dem
+    // before-Cursor (beide Obergrenzen gelten → die frühere gewinnt).
+    const upperBounds: number[] = [];
+    if (before) upperBounds.push(new Date(before).getTime());
+    if (participant.leftAt != null) upperBounds.push((participant.leftAt as Date).getTime());
+    const createdAtFilter =
+      upperBounds.length > 0 ? { lt: new Date(Math.min(...upperBounds)) } : undefined;
 
     const messages = await prisma.message.findMany({
       where: {
         conversationId,
         type: { in: ['IMAGE', 'VIDEO'] },
         mediaUrl: { not: null },
-        ...(before ? { createdAt: { lt: new Date(before) } } : {}),
+        ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
       },
       orderBy: { createdAt: 'desc' },
       take: limit + 1,

@@ -19,6 +19,10 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Dev-Geräte hängen via ngrok am lokalen Dev-Server — ohne diesen Eintrag
+  // blockt Next 16 deren Zugriff auf Dev-Ressourcen (/_next/webpack-hmr etc.).
+  // Wirkt nur im Dev-Modus, im Prod-Build ignoriert.
+  allowedDevOrigins: ["localhost"],
   async headers() {
     return [
       {

@@ -6,6 +6,7 @@ import { useState } from 'react';
 export function InviteForm() {
   const router = useRouter();
   const [email, setEmail] = useState('');
+  const [ttlDays, setTtlDays] = useState(14);
   const [error, setError] = useState('');
   const [inviteUrl, setInviteUrl] = useState('');
   const [loading, setLoading] = useState(false);
@@ -21,7 +22,7 @@ export function InviteForm() {
       const res = await fetch('/api/admin/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, ttlDays }),
       });
 
       const data = await res.json();
@@ -58,6 +59,17 @@ export function InviteForm() {
           placeholder="E-Mail-Adresse"
           className="flex-1 px-3 py-2 bg-neutral-800 border border-neutral-700 rounded-lg text-white placeholder-neutral-500 text-sm focus:outline-none focus:border-blue-500"
         />
+        <select
+          value={ttlDays}
+          onChange={(e) => setTtlDays(Number(e.target.value))}
+          aria-label="Gültigkeit"
+          className="px-3 py-2 bg-neutral-800 border border-neutral-700 rounded-lg text-white text-sm focus:outline-none focus:border-blue-500"
+        >
+          <option value={7}>7 Tage</option>
+          <option value={14}>14 Tage</option>
+          <option value={30}>30 Tage</option>
+          <option value={60}>60 Tage</option>
+        </select>
         <button
           type="submit"
           disabled={loading}

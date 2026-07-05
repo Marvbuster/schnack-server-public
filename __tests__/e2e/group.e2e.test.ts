@@ -5,12 +5,12 @@ import {
   describeE2E,
   bootstrap,
   createGroup,
-  addMembers,
+  inviteToGroup,
+  acceptInvite,
   listMembers,
   changeRole,
   removeMember,
-  deleteGroup,
-  sendText,
+    sendText,
   fetchMessages,
   assertDecryptsTo,
   assertIsCiphertext,
@@ -29,8 +29,9 @@ import {
  *
  * Asserts, end to end:
  *  1. admin creates a GROUP with 2 members (creator = ADMIN, others = MEMBER).
- *  2. admin adds a 3rd member BY userId AND a 4th BY email (no friend request);
- *     each added user receives group:member-added.
+ *  2. admin INVITES a 3rd + 4th member (consent flow, Spec group-join-v2 §2): each
+ *     invited user gets group:invite, must ACCEPT to join, then group:member-added fires;
+ *     the invite itself creates NO membership until accepted.
  *  3. a MEMBER sends text → EVERY member (incl. the sender's own copy) decrypts the
  *     SAME plaintext from its own per-recipient ciphertext; the per-recipient
  *     ciphertexts are all INDEPENDENT (distinct); the server stores no plaintext.
@@ -38,7 +39,7 @@ import {
  *  5. the moderator kicks a MEMBER → group:member-removed fires AND the kicked user
  *     no longer receives a subsequent message:new.
  *  6. demoting the last remaining ADMIN returns HTTP 400.
- *  7. admin deletes the group → group:deleted reaches all current members.
+ *  7. Lebenszyklus §7: alle verlassen (Archiv bleibt) → erst der letzte HIDE löscht.
  */
 describeE2E('Group: per-recipient fan-out + role/membership lifecycle', () => {
   const RUN = freshRunId();
@@ -74,35 +75,41 @@ describeE2E('Group: per-recipient fan-out + role/membership lifecycle', () => {
     );
   });
 
-  it('admin adds a 3rd member by userId AND a 4th by email (no friend request)', async () => {
+  it('admin invites 2 more members by userId; each must ACCEPT to join (consent required)', async () => {
     const danCursor = dan.eventCursor();
     const evanCursor = evan.eventCursor();
 
-    // 3rd member by userId (engine helper sends { userIds }).
-    const byId = await addMembers(anna, group, [dan]);
-    expect(byId.addedUserIds).toContain(dan.id);
+    // Invite dan + evan (Spec §2: userIds-only, no direct add, no friend request).
+    const res = await inviteToGroup(anna, group, [dan, evan]);
+    expect(res.invited).toBe(2);
 
-    // 4th member by email — the engine helper is userId-only, so hit the route directly.
-    // Group add resolves the email to an existing user WITHOUT a friend request.
-    const byEmail = await api<{ added: number; addedUserIds: string[]; notFound: string[] }>(
-      `/api/conversations/${group.id}/members`,
-      { method: 'POST', token: anna.token, body: { emails: [evan.email] } },
+    // Each invited user receives group:invite live on its personal room (payload = invite object).
+    const danInvite = await dan.waitForEvent<{ id: string; conversationId: string }>(
+      'group:invite', (p) => p.conversationId === group.id, 5000, danCursor,
     );
-    expect(byEmail.addedUserIds).toContain(evan.id);
-    expect(byEmail.notFound).toEqual([]);
+    const evanInvite = await evan.waitForEvent<{ id: string; conversationId: string }>(
+      'group:invite', (p) => p.conversationId === group.id, 5000, evanCursor,
+    );
 
-    // Each newly added user is notified on its personal room.
+    // K.O.-Invariante: die Einladung erzeugt KEINE Mitgliedschaft.
+    const beforeAccept = await listMembers(anna, group);
+    expect(beforeAccept.map((m) => m.id)).not.toContain(dan.id);
+    expect(beforeAccept.map((m) => m.id)).not.toContain(evan.id);
+
+    // Accept → Mitgliedschaft entsteht, group:member-added feuert auf dem eigenen Room.
+    const danJoin = dan.eventCursor();
+    await acceptInvite(dan, danInvite.id);
     await dan.waitForEvent(
       'group:member-added',
       (p) => p.conversationId === group.id && p.userId === dan.id,
-      5000,
-      danCursor,
+      5000, danJoin,
     );
+    const evanJoin = evan.eventCursor();
+    await acceptInvite(evan, evanInvite.id);
     await evan.waitForEvent(
       'group:member-added',
       (p) => p.conversationId === group.id && p.userId === evan.id,
-      5000,
-      evanCursor,
+      5000, evanJoin,
     );
 
     const members = await listMembers(anna, group);
@@ -216,25 +223,68 @@ describeE2E('Group: per-recipient fan-out + role/membership lifecycle', () => {
     expect(members.find((m) => m.id === anna.id)!.role).toBe('ADMIN');
   });
 
-  it('admin deletes the group; group:deleted reaches all current members', async () => {
+  it('Lebenszyklus §7: alle verlassen (Archiv bleibt) — erst der letzte Hide löscht', async () => {
     const current = await listMembers(anna, group);
     const stillIn = everyone.filter((u) => current.some((m) => m.id === u.id));
-    const cursors = new Map(stillIn.map((u) => [u.id, u.eventCursor()] as const));
+    const nonAdmins = stillIn.filter((u) => u.id !== anna.id);
 
-    await deleteGroup(anna, group);
+    // Admin (anna, einzige Admin) darf NICHT gehen, solange andere drin sind.
+    if (nonAdmins.length > 0) {
+      const blocked = await api<{ status: number; error?: string }>(
+        `/api/conversations/${group.id}/leave`,
+        { method: 'POST', token: anna.token, allowError: true },
+      );
+      expect(blocked.status).toBe(400);
+    }
 
-    await Promise.all(
-      stillIn.map((u) =>
-        u.waitForEvent(
-          'group:deleted',
-          (p) => p.conversationId === group.id,
-          5000,
-          cursors.get(u.id),
-        ),
-      ),
+    // Alle Nicht-Admins verlassen die Gruppe normal.
+    for (const u of nonAdmins) {
+      const res = await api<{ success: boolean; deleted?: boolean }>(
+        `/api/conversations/${group.id}/leave`,
+        { method: 'POST', token: u.token },
+      );
+      expect(res.success).toBe(true);
+      expect(res.deleted).toBeUndefined();
+    }
+
+    // §7: anna ist das letzte Mitglied → Leave erlaubt (Ausnahme), aber KEIN Delete —
+    // das Archiv aller Ausgetretenen bleibt serverseitig lesbar.
+    const last = await api<{ success: boolean; deleted?: boolean }>(
+      `/api/conversations/${group.id}/leave`,
+      { method: 'POST', token: anna.token },
     );
+    expect(last).toEqual({ success: true });
 
-    // The group is gone: members can no longer be listed.
+    // Archiv lebt: Ex-Mitglied kann die Mitglieder weiterhin lesen (Lese-Route offen).
+    const archived = await listMembers(anna, group);
+    expect(Array.isArray(archived)).toBe(true);
+
+    // §7-Löschung: erst wenn ALLE Row-Besitzer „aus dem Verlauf entfernen" (hide) —
+    // auch FRÜHER entfernte/ausgetretene Mitglieder halten Archiv-Rows! Alle außer
+    // anna hiden zuerst (allowError: wer nie Mitglied war, bekommt 404).
+    for (const u of everyone.filter((x) => x.id !== anna.id)) {
+      // allowError-Shape des Helpers: { status, data?: {...}, error? } — data bleibt genestet.
+      const res = await api<{ status: number; data?: { success: boolean; deleted?: boolean } }>(
+        `/api/conversations/${group.id}/hide`,
+        { method: 'POST', token: u.token, allowError: true },
+      );
+      // Row-Besitzer: 200 ohne deleted (anna behaelt noch); Nie-Mitglieder: 404.
+      if (res.status === 200) {
+        expect(res.data?.success).toBe(true);
+        expect(res.data?.deleted).toBeUndefined();
+      } else {
+        expect(res.status).toBe(404);
+      }
+    }
+
+    // Der LETZTE Hider (anna) löst die endgültige Cascade-Löschung aus.
+    const finalHide = await api<{ success: boolean; deleted?: boolean }>(
+      `/api/conversations/${group.id}/hide`,
+      { method: 'POST', token: anna.token },
+    );
+    expect(finalHide).toEqual({ success: true, deleted: true });
+
+    // Jetzt ist die Gruppe wirklich weg.
     await expect(listMembers(anna, group)).rejects.toBeInstanceOf(ApiError);
   });
 });

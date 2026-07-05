@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+import { createUserViaInvite } from './helpers/invite';
 
 // Integration tests — require running server: docker-compose up -d && npm run dev
+// Accounts entstehen über den Invite-Flow (register ist invite-only, 403).
 
 const BASE_URL = 'http://localhost:3003';
 const STAMP = Date.now();
@@ -34,12 +36,13 @@ async function authedApi(path: string, options?: RequestInit) {
 
 describe('Account Email & Password API', () => {
   beforeAll(async () => {
-    const { data } = await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD, name: TEST_NAME }),
+    const created = await createUserViaInvite(BASE_URL, {
+      email: TEST_EMAIL,
+      password: TEST_PASSWORD,
+      name: TEST_NAME,
     });
-    authToken = data.data.token;
-    userId = data.data.user.id;
+    authToken = created.token;
+    userId = created.user.id;
   });
 
   // PATCH /api/users/me/email
@@ -124,10 +127,7 @@ describe('Account Email & Password API', () => {
 
   it('PATCH /api/users/me/email — rejects already-registered email', async () => {
     const other = `acct-other-${STAMP}@test.de`;
-    await api('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: other, password: TEST_PASSWORD, name: 'Other' }),
-    });
+    await createUserViaInvite(BASE_URL, { email: other, password: TEST_PASSWORD, name: 'Other' });
     const { status, data } = await authedApi('/api/users/me/email', {
       method: 'PATCH',
       body: JSON.stringify({ newEmail: other, currentPassword: TEST_PASSWORD }),

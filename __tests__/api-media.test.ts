@@ -159,21 +159,83 @@ describe('GET /api/media/[id]', () => {
     expect(getSignedDownloadUrl).not.toHaveBeenCalled();
   });
 
-  it('403 when the participant has leftAt set (left the conversation)', async () => {
+  // ─── FREEZE for ex-members (Spec group-join-v2 §6) ───────────────────────
+  // An ex-member (leftAt set) keeps read access to the archive, but ONLY to media
+  // from messages created BEFORE they left (createdAt < leftAt). Later media → 403.
+
+  it('200 archive download for an ex-member when the message pre-dates leftAt (createdAt < leftAt)', async () => {
     prismaMock.message.findFirst.mockResolvedValue({
       conversationId: CONV_ID,
       type: 'IMAGE',
+      createdAt: new Date('2026-05-31T00:00:00Z'), // BEFORE leftAt
     });
     prismaMock.conversationParticipant.findUnique.mockResolvedValue({
       conversationId: CONV_ID,
       userId: USER_ID,
-      leftAt: new Date('2026-01-01T00:00:00Z'),
+      leftAt: new Date('2026-06-01T00:00:00Z'),
+    });
+
+    const res = await GET(authedRequest(`/api/media/${MEDIA_ID}`, USER_ID), ctx());
+
+    expect(res.status).toBe(200);
+    expect(getSignedDownloadUrl).toHaveBeenCalledWith(
+      `media/${CONV_ID}/${MEDIA_ID}/original.webp`,
+    );
+  });
+
+  it('403 FREEZE: ex-member cannot download media created AT/AFTER leftAt (createdAt >= leftAt)', async () => {
+    prismaMock.message.findFirst.mockResolvedValue({
+      conversationId: CONV_ID,
+      type: 'IMAGE',
+      createdAt: new Date('2026-06-02T00:00:00Z'), // AFTER leftAt
+    });
+    prismaMock.conversationParticipant.findUnique.mockResolvedValue({
+      conversationId: CONV_ID,
+      userId: USER_ID,
+      leftAt: new Date('2026-06-01T00:00:00Z'),
     });
 
     const res = await GET(authedRequest(`/api/media/${MEDIA_ID}`, USER_ID), ctx());
 
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    // SECURITY: no signed URL leaks for frozen (post-leave) media.
+    expect(getSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it('403 FREEZE boundary: createdAt EXACTLY equal to leftAt is NOT before → denied', async () => {
+    const boundary = new Date('2026-06-01T00:00:00Z');
+    prismaMock.message.findFirst.mockResolvedValue({
+      conversationId: CONV_ID,
+      type: 'IMAGE',
+      createdAt: boundary,
+    });
+    prismaMock.conversationParticipant.findUnique.mockResolvedValue({
+      conversationId: CONV_ID,
+      userId: USER_ID,
+      leftAt: boundary,
+    });
+
+    const res = await GET(authedRequest(`/api/media/${MEDIA_ID}`, USER_ID), ctx());
+
+    expect(res.status).toBe(403);
+    expect(getSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it('403 FREEZE via MessageMedia fallback: nested createdAt >= leftAt is also denied', async () => {
+    prismaMock.message.findFirst.mockResolvedValue(null);
+    prismaMock.messageMedia.findFirst.mockResolvedValue({
+      message: { conversationId: CONV_ID, type: 'IMAGE', createdAt: new Date('2026-06-05T00:00:00Z') },
+    });
+    prismaMock.conversationParticipant.findUnique.mockResolvedValue({
+      conversationId: CONV_ID,
+      userId: USER_ID,
+      leftAt: new Date('2026-06-01T00:00:00Z'),
+    });
+
+    const res = await GET(authedRequest(`/api/media/${MEDIA_ID}`, USER_ID), ctx());
+
+    expect(res.status).toBe(403);
     expect(getSignedDownloadUrl).not.toHaveBeenCalled();
   });
 
