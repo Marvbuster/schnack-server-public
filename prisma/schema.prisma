@@ -59,6 +59,15 @@ enum HistoryShare {
   ALL
 }
 
+// Statusmaschine des QR-Web-Login-Channels (specs/web-messenger-qr-login.md §2.3).
+// PENDING → AUTHORIZED/DECLINED (durch das Handy) → CONSUMED (erster gültiger Poll).
+enum WebLoginChannelStatus {
+  PENDING
+  AUTHORIZED
+  DECLINED
+  CONSUMED
+}
+
 // ===========================================
 // USER & AUTH
 // ===========================================
@@ -75,7 +84,21 @@ model User {
   isOnline      Boolean   @default(false)
   pushToken     String?
   pushPlatform  String?
+  // Client-Telemetrie: beim Socket-Connect erfasst. lastPlatform/lastApiVersion/
+  // lastUserAgent sind rückwirkend aus dem Handshake ableitbar (auch für Alt-Clients);
+  // lastAppVersion/lastAppBuild kommen aus X-Client-* Headern (neue Builds, exakt),
+  // lastAppBuild bei iOS zusätzlich aus dem Default-User-Agent ("Schnack/<build>").
+  lastPlatform    String?
+  lastApiVersion  String?
+  lastAppVersion  String?
+  lastAppBuild    String?
+  lastUserAgent   String?
   isActive      Boolean   @default(true)
+  // Konto-Löschung als anonymer Tombstone (specs/appstore-compliance.md §1).
+  // Zeile bleibt für FK-Auflösung (Messages/GameSessions/Gruppen → "Gelöschter
+  // Nutzer"), personenbezogene Daten + Krypto-Material werden aber gepurged.
+  isDeleted     Boolean   @default(false)
+  deletedAt     DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -93,9 +116,31 @@ model User {
   gamesAsBlack   GameSession[]   @relation("GameBlack")
   gamesAsWhite   GameSession[]   @relation("GameWhite")
   broadcasts     BroadcastRecipient[]
+  reportsReceived Report[]       @relation("ReportedUser")
+  reportsMade     Report[]       @relation("ReportingUser")
 
   @@index([email])
   @@index([isOnline])
+}
+
+// UGC-Meldung (specs/appstore-compliance.md §2, Apple Guideline 1.2).
+// Melden ergänzt das bestehende Blockieren; Server persistiert nur die Meldung,
+// Sichtung erfolgt außerhalb (status PENDING → REVIEWED).
+model Report {
+  id               String   @id @default(uuid())
+  reportedUserId   String
+  reportedByUserId String
+  conversationId   String?
+  messageId        String?
+  reason           String // "spam" | "harassment" | "abuse" | "other"
+  note             String?
+  status           String   @default("PENDING") // PENDING | REVIEWED
+  createdAt        DateTime @default(now())
+
+  reportedUser   User @relation("ReportedUser", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  reportedByUser User @relation("ReportingUser", fields: [reportedByUserId], references: [id], onDelete: Cascade)
+
+  @@index([reportedUserId])
 }
 
 model KeyBackup {
@@ -122,6 +167,29 @@ model RefreshToken {
 
   @@index([token])
   @@index([userId])
+}
+
+// QR-Web-Login-Companion-Channel (specs/web-messenger-qr-login.md §4.1).
+// Kurzlebig (TTL 120s), one-time. Der Server bleibt blind: `encryptedPayload`
+// (verschlüsselte Account-Identity) ist server-opak und wird beim Consume-Poll
+// genullt; nur `secretHash` (SHA-256 des channelSecret) liegt in der DB, nie das
+// Secret selbst. `userId` bewusst OHNE FK — der Channel ist zu kurzlebig für eine
+// referenzielle Bindung und wird lazy weggeräumt.
+model WebLoginChannel {
+  id               String                @id @default(uuid())
+  secretHash       String
+  webPub           String
+  deviceInfo       String?
+  status           WebLoginChannelStatus @default(PENDING)
+  userId           String?
+  encryptedPayload String?               @db.Text
+  phoneEphPub      String?
+  expiresAt        DateTime
+  authorizedAt     DateTime?
+  consumedAt       DateTime?
+  createdAt        DateTime              @default(now())
+
+  @@index([expiresAt])
 }
 
 model Invite {

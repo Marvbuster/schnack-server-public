@@ -1,132 +1,259 @@
 import { prisma } from '@/lib/prisma';
 import { InviteForm, InviteActions } from './actions';
+import {
+  PageHeader,
+  Card,
+  StatTile,
+  SectionHeader,
+  Badge,
+  EmptyState,
+  TABLE_WRAP,
+  TABLE,
+  THEAD_ROW,
+  TH,
+  TR,
+  TD,
+} from '../ui';
+
+const TAKE = 50;
+
+type InviteStatus = 'pending' | 'used' | 'expired';
+
+type InviteRow = {
+  id: string;
+  email: string;
+  code: string;
+  createdAt: Date;
+  expiresAt: Date;
+  usedAt: Date | null;
+};
+
+const SELECT = {
+  id: true,
+  email: true,
+  code: true,
+  createdAt: true,
+  expiresAt: true,
+  usedAt: true,
+} as const;
 
 export default async function AdminInvitesPage() {
-  const invites = await prisma.invite.findMany({
-    orderBy: { createdAt: 'desc' },
-  });
-
   const now = new Date();
-  const enriched = invites.map((inv) => ({
-    ...inv,
-    status: inv.usedAt
-      ? ('used' as const)
-      : inv.expiresAt < now
-        ? ('expired' as const)
-        : ('pending' as const),
-  }));
 
-  const pending = enriched.filter((i) => i.status === 'pending');
-  const used = enriched.filter((i) => i.status === 'used');
-  const expired = enriched.filter((i) => i.status === 'expired');
+  const [
+    pendingCount,
+    usedCount,
+    expiredCount,
+    totalCount,
+    pending,
+    used,
+    expired,
+  ] = await Promise.all([
+    prisma.invite.count({ where: { usedAt: null, expiresAt: { gt: now } } }),
+    prisma.invite.count({ where: { usedAt: { not: null } } }),
+    prisma.invite.count({ where: { usedAt: null, expiresAt: { lte: now } } }),
+    prisma.invite.count(),
+    prisma.invite.findMany({
+      where: { usedAt: null, expiresAt: { gt: now } },
+      orderBy: { createdAt: 'desc' },
+      take: TAKE,
+      select: SELECT,
+    }),
+    prisma.invite.findMany({
+      where: { usedAt: { not: null } },
+      orderBy: { usedAt: 'desc' },
+      take: TAKE,
+      select: SELECT,
+    }),
+    prisma.invite.findMany({
+      where: { usedAt: null, expiresAt: { lte: now } },
+      orderBy: { expiresAt: 'desc' },
+      take: TAKE,
+      select: SELECT,
+    }),
+  ]);
+
+  const conversion =
+    totalCount > 0 ? Math.round((usedCount / totalCount) * 100) : 0;
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-xl font-bold">Einladungen</h2>
+      <PageHeader
+        title="Einladungen"
+        subtitle={`${totalCount.toLocaleString('de-DE')} insgesamt erstellt`}
+      />
+
+      {/* Funnel-Kacheln */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <StatTile label="Offen" value={pendingCount} tone="accent" hint="noch gültig" />
+        <StatTile
+          label="Eingelöst"
+          value={usedCount}
+          tone="positive"
+          hint={`${conversion} % Conversion`}
+        />
+        <StatTile label="Abgelaufen" value={expiredCount} hint="ungenutzt verfallen" />
+        <StatTile label="Gesamt" value={totalCount} hint="alle Einladungen" />
       </div>
 
       {/* Neue Einladung */}
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 mb-8">
-        <h3 className="text-sm font-medium text-neutral-400 mb-3">Neue Einladung erstellen</h3>
+      <Card className="p-4 mb-8">
+        <SectionHeader title="Neue Einladung erstellen" />
         <InviteForm />
-      </div>
+      </Card>
 
       {/* Offene Einladungen */}
-      <Section title="Offen" count={pending.length} color="text-blue-400">
-        {pending.map((inv) => (
-          <InviteRow key={inv.id} invite={inv} />
-        ))}
-      </Section>
+      <InviteSection
+        title="Offen"
+        status="pending"
+        count={pendingCount}
+        invites={pending}
+        emptyTitle="Keine offenen Einladungen."
+        emptyHint="Erstelle oben eine neue Einladung."
+      />
 
       {/* Eingelöste Einladungen */}
-      <Section title="Eingelöst" count={used.length} color="text-green-400">
-        {used.map((inv) => (
-          <InviteRow key={inv.id} invite={inv} />
-        ))}
-      </Section>
+      <InviteSection
+        title="Eingelöst"
+        status="used"
+        count={usedCount}
+        invites={used}
+        emptyTitle="Noch keine Einladung eingelöst."
+      />
 
       {/* Abgelaufene Einladungen */}
-      <Section title="Abgelaufen" count={expired.length} color="text-neutral-500">
-        {expired.map((inv) => (
-          <InviteRow key={inv.id} invite={inv} />
-        ))}
-      </Section>
+      <InviteSection
+        title="Abgelaufen"
+        status="expired"
+        count={expiredCount}
+        invites={expired}
+        emptyTitle="Keine abgelaufenen Einladungen."
+      />
     </div>
   );
 }
 
-function Section({
+function InviteSection({
   title,
+  status,
   count,
-  color,
-  children,
+  invites,
+  emptyTitle,
+  emptyHint,
 }: {
   title: string;
+  status: InviteStatus;
   count: number;
-  color: string;
-  children: React.ReactNode;
+  invites: InviteRow[];
+  emptyTitle: string;
+  emptyHint?: string;
 }) {
-  if (count === 0) return null;
+  const dateColLabel =
+    status === 'used' ? 'Eingelöst' : status === 'expired' ? 'Abgelaufen' : 'Läuft ab';
 
   return (
-    <div className="mb-6">
-      <h3 className="text-sm font-medium mb-2">
-        <span className={color}>{title}</span>
-        <span className="text-neutral-600 ml-2">({count})</span>
-      </h3>
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl overflow-hidden divide-y divide-neutral-800/50">
-        {children}
-      </div>
+    <div className="mb-8">
+      <SectionHeader title={title} count={count} />
+      {count > invites.length && (
+        <p className="text-xs text-neutral-500 mb-2 -mt-1">
+          {invites.length.toLocaleString('de-DE')} von{' '}
+          {count.toLocaleString('de-DE')} angezeigt
+        </p>
+      )}
+
+      {invites.length === 0 ? (
+        <Card className="p-0">
+          <EmptyState title={emptyTitle} hint={emptyHint} />
+        </Card>
+      ) : (
+        <Card className="overflow-hidden">
+          <div className={TABLE_WRAP}>
+            <table className={TABLE}>
+              <thead>
+                <tr className={THEAD_ROW}>
+                  <th className={TH}>E-Mail</th>
+                  <th className={TH}>Code</th>
+                  <th className={TH}>Erstellt</th>
+                  <th className={TH}>{dateColLabel}</th>
+                  <th className={TH}>Status</th>
+                  <th className={`${TH} text-right`}>Aktionen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invites.map((inv) => (
+                  <InviteTableRow key={inv.id} invite={inv} status={status} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }
 
-function InviteRow({
-  invite,
-}: {
-  invite: {
-    id: string;
-    email: string;
-    code: string;
-    status: 'pending' | 'used' | 'expired';
-    createdAt: Date;
-    expiresAt: Date;
-    usedAt: Date | null;
-  };
-}) {
-  const statusLabel = {
-    pending: 'Offen',
-    used: 'Eingelöst',
-    expired: 'Abgelaufen',
-  };
+const STATUS_BADGE: Record<
+  InviteStatus,
+  { variant: 'accent' | 'status-active' | 'neutral'; label: string }
+> = {
+  pending: { variant: 'accent', label: 'Offen' },
+  used: { variant: 'status-active', label: 'Eingelöst' },
+  expired: { variant: 'neutral', label: 'Abgelaufen' },
+};
 
-  const statusColor = {
-    pending: 'bg-blue-500/20 text-blue-400',
-    used: 'bg-green-500/20 text-green-400',
-    expired: 'bg-neutral-800 text-neutral-500',
-  };
+function InviteTableRow({
+  invite,
+  status,
+}: {
+  invite: InviteRow;
+  status: InviteStatus;
+}) {
+  const badge = STATUS_BADGE[status];
+  const secondaryDate =
+    status === 'used'
+      ? invite.usedAt
+      : status === 'expired'
+        ? invite.expiresAt
+        : invite.expiresAt;
 
   return (
-    <div className="flex items-center justify-between px-4 py-3">
-      <div>
-        <p className="text-white text-sm">{invite.email}</p>
-        <p className="text-neutral-500 text-xs mt-0.5">
-          Erstellt: {new Date(invite.createdAt).toLocaleDateString('de-DE')}
-          {invite.usedAt && (
-            <> &middot; Eingelöst: {new Date(invite.usedAt).toLocaleDateString('de-DE')}</>
-          )}
-          {invite.status === 'pending' && (
-            <> &middot; Läuft ab: {new Date(invite.expiresAt).toLocaleDateString('de-DE')}</>
-          )}
-        </p>
-      </div>
-      <div className="flex items-center gap-2">
-        <span className={`text-xs px-2 py-0.5 rounded-full ${statusColor[invite.status]}`}>
-          {statusLabel[invite.status]}
+    <tr className={TR}>
+      <td className={TD}>
+        <span
+          className="block max-w-[220px] truncate text-white"
+          title={invite.email}
+        >
+          {invite.email}
         </span>
-        {invite.status === 'pending' && <InviteActions invite={invite} />}
-      </div>
-    </div>
+      </td>
+      <td className={TD}>
+        <span
+          className="block max-w-[140px] truncate font-mono text-xs text-neutral-400"
+          title={invite.code}
+        >
+          {invite.code}
+        </span>
+      </td>
+      <td className={`${TD} text-neutral-500 whitespace-nowrap`}>
+        {new Date(invite.createdAt).toLocaleDateString('de-DE')}
+      </td>
+      <td className={`${TD} text-neutral-500 whitespace-nowrap`}>
+        {secondaryDate
+          ? new Date(secondaryDate).toLocaleDateString('de-DE')
+          : '—'}
+      </td>
+      <td className={TD}>
+        <Badge variant={badge.variant}>{badge.label}</Badge>
+      </td>
+      <td className={`${TD} text-right`}>
+        {status === 'pending' ? (
+          <div className="flex justify-end">
+            <InviteActions invite={invite} />
+          </div>
+        ) : (
+          <span className="text-neutral-700">—</span>
+        )}
+      </td>
+    </tr>
   );
 }

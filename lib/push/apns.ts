@@ -26,6 +26,11 @@ export interface PushPayload {
   conversationId: string;
   messageId: string;
   senderId: string;
+  // Ziel-Account (Empfänger-userId). Auf Multi-Account-Geräten teilen sich alle Konten
+  // EINEN Device-Token → beim Tap muss der Client auf genau dieses Profil umschalten, bevor
+  // er die Konversation öffnet (sonst „Laden fehlgeschlagen" im falschen Account). Wird
+  // zentral in sendPushNotification gesetzt. Feldname cross-platform identisch.
+  recipientUserId?: string;
   // E2E-Push-Vorschau (opt-in): NUR der bereits gespeicherte Ciphertext der
   // Empfänger-Kopie (MessageRecipient.content, Base64) — niemals Klartext.
   // Nur gesetzt, wenn der Empfänger showPushPreview=true hat. Feldnamen
@@ -102,10 +107,14 @@ export async function sendPushNotification(
 
   if (!user?.pushToken) return;
 
+  // Ziel-Account in die Payload heben (zentral, deckt ALLE Aufrufer inkl. Fan-out ab):
+  // Multi-Account-Geräte routen den Tap darüber aufs richtige Profil.
+  const routed: PushPayload = { ...payload, recipientUserId: userId };
+
   if (user.pushPlatform === 'ios') {
-    await sendAPNs(user.pushToken, payload);
+    await sendAPNs(user.pushToken, routed);
   } else if (user.pushPlatform === 'android') {
-    await sendFCM(user.pushToken, payload);
+    await sendFCM(user.pushToken, routed);
   }
 }
 
@@ -206,6 +215,9 @@ async function sendAPNs(deviceToken: string, payload: PushPayload, host?: string
     messageId: payload.messageId,
     senderId: payload.senderId,
   };
+  // Ziel-Account fürs Multi-Account-Routing beim Tap (nur setzen, wenn vorhanden →
+  // byte-identisch zu heute für Single-Account/Altclients).
+  if (payload.recipientUserId) root.recipientUserId = payload.recipientUserId;
 
   // Stille Zustellung (notificationSound=false): `sound`-Feld weglassen. Ohne
   // silent bleibt der Payload byte-identisch zu heute (sound an Originalposition).

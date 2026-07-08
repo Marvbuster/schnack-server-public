@@ -52,6 +52,10 @@ const AUTH_PATHS = new Set([
   "/api/auth/register",
   "/api/auth/refresh",
   "/api/admin/login",
+  // QR-Web-Login: Channel-Erzeugung + Autorisierung sind brute-force-sensibel
+  // (exact-match → der Poll-Pfad /api/auth/web/channel/<uuid> bleibt generalLimiter).
+  "/api/auth/web/channel",
+  "/api/auth/web/authorize",
 ]);
 
 // Socket.io CORS allowlist (native clients send no Origin and are unaffected).
@@ -60,8 +64,29 @@ const socketCorsOrigins = (process.env.SOCKET_CORS_ORIGINS || "http://localhost:
   .map((s) => s.trim())
   .filter(Boolean);
 
+// Web-Messenger-Origins (QR-Login SPA). env-getrieben, KEINE Wildcard, KEINE
+// hartkodierten Origins. Leer/unset ⇒ kein REST-CORS (heutiges Verhalten für native
+// Clients bleibt unberührt). Inline geparst (kein neuer lokaler Import in server.js —
+// Dockerfile-COPY-Falle). Speist Socket.io-CORS + ACAO auf Edge-Gate-Antworten (429/413).
+const webAppOrigins = (process.env.WEB_APP_ORIGINS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+const webAppOriginSet = new Set(webAppOrigins);
+
 const app = next({ dev, hostname, port });
 const handler = app.getRequestHandler();
+
+// CORS-Header für Edge-Gate-Antworten (429/413): ohne diese sähe ein Browser einen
+// opaken Netzwerkfehler statt der 429/413-JSON. Nur für gelistete Web-Origins; native
+// Clients (kein Origin-Header) und fremde Origins bekommen KEINE ACAO-Header.
+function gateCorsHeaders(req, base) {
+  const origin = req.headers.origin;
+  if (origin && webAppOriginSet.has(origin)) {
+    return { ...base, "Access-Control-Allow-Origin": origin, "Vary": "Origin" };
+  }
+  return base;
+}
 
 // Raw-edge gate: body-size cap + per-IP rate limiting, in front of Next.
 function gate(req, res) {
@@ -73,7 +98,7 @@ function gate(req, res) {
   const maxBytes = pathname.startsWith("/api/upload/") ? MAX_UPLOAD_BYTES : MAX_REQUEST_BYTES;
   const contentLength = parseInt(req.headers["content-length"] || "0", 10);
   if (contentLength > maxBytes) {
-    res.writeHead(413, { "Content-Type": "application/json" });
+    res.writeHead(413, gateCorsHeaders(req, { "Content-Type": "application/json" }));
     res.end(JSON.stringify({ error: "Payload zu groß", code: "PAYLOAD_TOO_LARGE" }));
     return;
   }
@@ -84,10 +109,10 @@ function gate(req, res) {
     const limiter = AUTH_PATHS.has(pathname) ? authLimiter : generalLimiter;
     const result = limiter.take(ip);
     if (!result.allowed) {
-      res.writeHead(429, {
+      res.writeHead(429, gateCorsHeaders(req, {
         "Content-Type": "application/json",
         "Retry-After": String(Math.ceil(result.retryAfterMs / 1000)),
-      });
+      }));
       res.end(JSON.stringify({ error: "Zu viele Anfragen. Bitte später erneut.", code: "RATE_LIMITED" }));
       return;
     }
@@ -102,7 +127,8 @@ app.prepare().then(() => {
   const io = new Server(httpServer, {
     path: '/socket.io/',
     cors: {
-      origin: socketCorsOrigins,
+      // Web-Messenger-Origins additiv mergen (native Clients senden keinen Origin).
+      origin: [...socketCorsOrigins, ...webAppOrigins],
       methods: ['GET', 'POST'],
       credentials: true
     },
@@ -146,6 +172,30 @@ app.prepare().then(() => {
     console.log(`\x1b[2m${ts}\x1b[0m \x1b[36m[${tag}]\x1b[0m ${msg}`);
   }
 
+  // Client-Telemetrie aus dem Socket-Handshake ableiten (Node lowercased die Header).
+  // Phase 2 (X-Client-*): exakt, für neue Builds beider Plattformen.
+  // Phase 1 (Fallback): rückwirkend für Alt-Clients aus User-Agent + X-API-Version —
+  // Plattform via Darwin/CFNetwork (iOS) bzw. okhttp/android; iOS-Build steckt im
+  // Default-URLSession-UA "Schnack/<build>". Android-Build ist bei Alt-Clients nicht
+  // rekonstruierbar (OkHttp-UA trägt ihn nicht) → bleibt null.
+  function deriveClientInfo(headers) {
+    const h = headers || {};
+    const ua = h['user-agent'] || null;
+    const apiVersion = h['x-api-version'] || null;
+    let platform = (h['x-client-platform'] || '').toLowerCase() || null;
+    let appVersion = h['x-client-version'] || null;
+    let appBuild = h['x-client-build'] || null;
+    if (!platform && ua) {
+      if (/darwin|cfnetwork/i.test(ua)) platform = 'ios';
+      else if (/okhttp|android/i.test(ua)) platform = 'android';
+    }
+    if (!appBuild && ua) {
+      const m = ua.match(/Schnack\/(\S+)/i);
+      if (m) appBuild = m[1];
+    }
+    return { platform, apiVersion, appVersion, appBuild, userAgent: ua };
+  }
+
   // Connection handler
   io.on("connection", async (socket) => {
     const userId = socket.data.userId;
@@ -160,10 +210,20 @@ app.prepare().then(() => {
     // `user:<id>` and miss `message:new` until the client re-emits conversation:join.
     await joinActiveConversationRooms(socket, prisma, userId);
 
-    // Set online in DB
+    // Set online in DB (+ Client-Telemetrie mitschreiben). Conditional-Spread:
+    // fehlende Header (z. B. Reconnect ohne UA) überschreiben KEINE bekannten Werte.
+    const ci = deriveClientInfo(socket.handshake.headers);
     prisma.user.update({
       where: { id: userId },
-      data: { isOnline: true, lastSeen: new Date() },
+      data: {
+        isOnline: true,
+        lastSeen: new Date(),
+        ...(ci.platform   ? { lastPlatform:   ci.platform }   : {}),
+        ...(ci.apiVersion ? { lastApiVersion: ci.apiVersion } : {}),
+        ...(ci.appVersion ? { lastAppVersion: ci.appVersion } : {}),
+        ...(ci.appBuild   ? { lastAppBuild:   ci.appBuild }   : {}),
+        ...(ci.userAgent  ? { lastUserAgent:  ci.userAgent }  : {}),
+      },
     }).catch(() => {});
 
     // showOnlineStatus/showLastSeen EINMAL bei Connect laden + auf socket.data cachen

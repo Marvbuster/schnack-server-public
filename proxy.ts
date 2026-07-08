@@ -2,6 +2,22 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { MIN_CLIENT_VERSION } from '@/lib/version';
 
+// Web-Messenger-CORS (QR-Login SPA), env-getrieben (specs/web-messenger-qr-login.md §4.4).
+// KEINE Wildcard, KEINE hartkodierten Origins. Leer/unset ⇒ kein REST-CORS (heutiges
+// Verhalten für native Clients bleibt unberührt; sie senden keinen Origin-Header).
+const WEB_APP_ORIGINS = (process.env.WEB_APP_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+const webAppOriginSet = new Set(WEB_APP_ORIGINS);
+
+// Nur für exakt gelistete Origins gibt es ACAO. KEIN Allow-Credentials (Bearer-Token,
+// keine Cookies). Rückgabe null ⇒ Origin nicht erlaubt (oder gar nicht gesetzt).
+function allowedOrigin(request: NextRequest): string | null {
+  const origin = request.headers.get('Origin');
+  return origin && webAppOriginSet.has(origin) ? origin : null;
+}
+
 function semverCompare(a: string, b: string): number {
   const pa = a.split('.').map(Number);
   const pb = b.split('.').map(Number);
@@ -18,31 +34,63 @@ function semverCompare(a: string, b: string): number {
   return 0;
 }
 
+// Basis-Antwort für /api/*: Health/Config immer durch, sonst 426 bei zu altem Client,
+// sonst durchlassen. CORS-Header werden vom Aufrufer ergänzt.
+function apiResponse(request: NextRequest, pathname: string): NextResponse {
+  // Health + Config immer erreichbar (für Version-Discovery)
+  if (pathname === '/api/health' || pathname === '/api/config') {
+    return NextResponse.next();
+  }
+
+  const clientVersion = request.headers.get('X-API-Version');
+
+  // Phase 1: Ohne Header durchlassen (für curl/Tests)
+  if (clientVersion && semverCompare(clientVersion, MIN_CLIENT_VERSION) < 0) {
+    return NextResponse.json(
+      {
+        error: 'Client-Version zu alt. Bitte App updaten.',
+        minVersion: MIN_CLIENT_VERSION,
+        code: 'CLIENT_OUTDATED',
+      },
+      { status: 426 }
+    );
+  }
+
+  return NextResponse.next();
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // --- API Version Check ---
+  // --- API Version Check + CORS ---
   if (pathname.startsWith('/api/')) {
-    // Health + Config immer erreichbar (für Version-Discovery)
-    if (pathname === '/api/health' || pathname === '/api/config') {
-      return NextResponse.next();
-    }
+    const corsOrigin = allowedOrigin(request);
 
-    const clientVersion = request.headers.get('X-API-Version');
-
-    // Phase 1: Ohne Header durchlassen (für curl/Tests)
-    if (clientVersion && semverCompare(clientVersion, MIN_CLIENT_VERSION) < 0) {
-      return NextResponse.json(
-        {
-          error: 'Client-Version zu alt. Bitte App updaten.',
-          minVersion: MIN_CLIENT_VERSION,
-          code: 'CLIENT_OUTDATED',
+    // CORS-Preflight VOR dem 426-Gate beantworten — Preflights tragen KEINE
+    // Custom-Header (X-API-Version), sonst würde ein erlaubter Web-Origin am
+    // Versions-Gate hängenbleiben.
+    if (request.method === 'OPTIONS' && corsOrigin) {
+      return new NextResponse(null, {
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': corsOrigin,
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+          'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-API-Version, X-Channel-Secret',
+          'Access-Control-Max-Age': '86400',
+          Vary: 'Origin',
         },
-        { status: 426 }
-      );
+      });
     }
 
-    return NextResponse.next();
+    const response = apiResponse(request, pathname);
+
+    // ACAO auf die Antwort setzen — auch auf die 426-Antwort des Gates, sonst
+    // sieht der Browser einen opaken Netzwerkfehler.
+    if (corsOrigin) {
+      response.headers.set('Access-Control-Allow-Origin', corsOrigin);
+      response.headers.set('Vary', 'Origin');
+    }
+    return response;
   }
 
   // --- Admin Auth ---

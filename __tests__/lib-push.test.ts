@@ -367,11 +367,13 @@ describe('apns request shape & E2E payload', () => {
 
     // Top-level keys are exactly the routing fields + aps envelope.
     expect(Object.keys(sent).sort()).toEqual(
-      ['aps', 'conversationId', 'messageId', 'senderId'].sort(),
+      ['aps', 'conversationId', 'messageId', 'recipientUserId', 'senderId'].sort(),
     );
     expect(sent.conversationId).toBe('conv-1');
     expect(sent.messageId).toBe('msg-9');
     expect(sent.senderId).toBe('user-anna');
+    // Multi-Account-Routing: der Ziel-Account (Empfänger-userId) landet in der Payload.
+    expect(sent.recipientUserId).toBe('u1');
 
     // The aps.alert title/body are exactly what the caller passed in. The
     // module performs NO content lookup — it cannot leak ciphertext it never
@@ -1202,7 +1204,7 @@ describe('push content preview (opt-in encContent fan-out)', () => {
     expect(body).not.toHaveProperty('encContent');
     expect(body).not.toHaveProperty('x3dhHeader');
     // Exactly today's keys + mutable-content still 1.
-    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'recipientUserId', 'senderId'].sort());
     expect(body.aps['mutable-content']).toBe(1);
   });
 
@@ -1235,7 +1237,7 @@ describe('push content preview (opt-in encContent fan-out)', () => {
     messageRecipientFindManyMock.mockResolvedValue([]); // legacy message
     const { body } = await fanoutApnsBody();
     expect(body).not.toHaveProperty('encContent');
-    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'recipientUserId', 'senderId'].sort());
   });
 
   it('preview ON + oversize ciphertext: 4KB guard drops encContent (generic fallback)', async () => {
@@ -1249,7 +1251,7 @@ describe('push content preview (opt-in encContent fan-out)', () => {
     expect(body).not.toHaveProperty('encContent');
     expect(body).not.toHaveProperty('x3dhHeader');
     // Falls back to exactly today's payload.
-    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'recipientUserId', 'senderId'].sort());
   });
 
   it('x3dhHeader is omitted when the MessageRecipient row has none (non-initial message)', async () => {
@@ -1278,7 +1280,7 @@ describe('push content preview (opt-in encContent fan-out)', () => {
     expect(messageRecipientFindManyMock).not.toHaveBeenCalled();
     expect(body).not.toHaveProperty('encContent');
     expect(body).not.toHaveProperty('x3dhHeader');
-    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'recipientUserId', 'senderId'].sort());
   });
 });
 
@@ -1558,7 +1560,7 @@ describe('apns notificationSound (silent delivery)', () => {
     const body = await pushBody(PAYLOAD);
     expect(body.aps.sound).toBe('default');
     expect(body.aps['mutable-content']).toBe(1);
-    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'recipientUserId', 'senderId'].sort());
   });
 
   it('silent=true: aps carries NO sound field, everything else unchanged', async () => {
@@ -1570,7 +1572,7 @@ describe('apns notificationSound (silent delivery)', () => {
     expect(body.aps.alert).toEqual({ title: 'Anna', body: 'Neue Nachricht' });
     expect(body.aps.badge).toBe(1);
     expect(body.aps['mutable-content']).toBe(1);
-    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'senderId'].sort());
+    expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'recipientUserId', 'senderId'].sort());
   });
 
   /** Drive the fan-out with a single offline recipient carrying the given settings. */

@@ -10,6 +10,8 @@ interface FCMPayload {
   conversationId: string;
   messageId?: string;
   senderId?: string;
+  // Ziel-Account (Empfänger-userId) fürs Multi-Account-Tap-Routing — s. apns.ts.
+  recipientUserId?: string;
   // E2E-Push-Vorschau (opt-in): NUR der bereits gespeicherte Ciphertext der
   // Empfänger-Kopie (Base64) — niemals Klartext. Feldnamen cross-platform
   // identisch (case-sensitive): encContent, x3dhHeader.
@@ -110,6 +112,9 @@ export async function sendFCM(deviceToken: string, payload: FCMPayload): Promise
     conversationId: payload.conversationId,
     senderId: payload.senderId || '',
   };
+  // Ziel-Account fürs Multi-Account-Tap-Routing (nur wenn vorhanden → byte-identisch
+  // zu heute für Single-Account/Altclients).
+  if (payload.recipientUserId) data.recipientUserId = payload.recipientUserId;
   // messageId nur setzen, wenn nicht leer (Spec §B3): ein ""-Platzhalter würde den
   // Android-Handler sinnlose Delivered-POSTs mit Leerstring auslösen lassen.
   if (payload.messageId) data.messageId = payload.messageId;

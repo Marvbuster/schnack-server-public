@@ -311,6 +311,8 @@ describe('POST /api/contacts (friend request)', () => {
         isOnline: true,
         lastSeen: true,
         settings: { select: { showOnlineStatus: true, showLastSeen: true } },
+        // Compliance §3: Tombstone-Filter (gelöschte User als "nicht gefunden").
+        isDeleted: true,
       },
     });
     expect(prismaMock.contact.create).not.toHaveBeenCalled();
@@ -329,6 +331,24 @@ describe('POST /api/contacts (friend request)', () => {
       where: { id: 'ghost-id' },
       select: expect.any(Object),
     });
+  });
+
+  it('404 when target user is tombstoned (isDeleted) — Compliance §3', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: 'ghost-id',
+      name: 'Gelöschter Nutzer',
+      email: 'deleted+ghost-id@deleted.invalid',
+      isDeleted: true,
+    });
+    const res = await POST(
+      authedRequest('/api/contacts', USER_ID, {
+        method: 'POST',
+        body: { userId: 'ghost-id' },
+      }),
+    );
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'Nutzer nicht gefunden' });
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
   });
 
   it('prefers userId over email when both are provided', async () => {

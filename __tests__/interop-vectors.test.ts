@@ -262,6 +262,59 @@ describe('Interop-Vektoren (Node-Recompute-Guard / neutrale dritte Impl)', () =>
     });
   });
 
+  describe('V10 — Web-Identity-Transfer-KAT (QR-Login, Ephemeral↔Ephemeral)', () => {
+    const kat = V.V10_web_identity_transfer;
+    const phonePriv = () => fromHex(kat.phone_eph_priv_hex);
+    const webPriv = () => fromHex(kat.web_eph_priv_hex);
+    const phonePub = () => fromB64(kat.phone_eph_pub_b64);
+    const webPub = () => fromB64(kat.web_eph_pub_b64);
+
+    it('hat _id und _binding gesetzt', () => {
+      expect(kat._id).toBe('V10');
+      expect(kat._binding).toBe(true);
+    });
+    it('Ephemeral-Pubkeys sind aus den Privkeys ableitbar', () => {
+      expect(b64(pubFromX(phonePriv()))).toBe(kat.phone_eph_pub_b64);
+      expect(b64(pubFromX(webPriv()))).toBe(kat.web_eph_pub_b64);
+    });
+    it('ECDH ist symmetrisch (phone×web == web×phone)', () => {
+      expect(dh(phonePriv(), webPub()).equals(dh(webPriv(), phonePub()))).toBe(true);
+    });
+    it("transfer_key = HKDF(ECDH, salt=schnack-e2e-v1, info='') == transfer_key_b64", () => {
+      const k = hkdf(dh(phonePriv(), webPub()), 'schnack-e2e-v1', '', 32);
+      expect(b64(k)).toBe(kat.transfer_key_b64);
+    });
+    it('transfer_key == V8_legacy_ecdh_sk (nutzt exakt dieselbe Primitive)', () => {
+      expect(kat.transfer_key_b64).toBe(V.V8_legacy_ecdh_sk.b64);
+    });
+    it('nonce == V7-Nonce (konsistent gepinnt), 12 Byte', () => {
+      expect(kat.nonce_b64).toBe(V.V7_aesgcm_wire.nonce_b64);
+      expect(fromB64(kat.nonce_b64).length).toBe(12);
+    });
+    it('seal(transfer_key, nonce, utf8(plaintext)) == wire_b64 (bit-genau)', () => {
+      const key = fromB64(kat.transfer_key_b64);
+      const nonce = fromB64(kat.nonce_b64);
+      const pt = Buffer.from(kat.plaintext_utf8, 'utf8');
+      expect(b64(aesGcmSeal(key, nonce, pt))).toBe(kat.wire_b64);
+    });
+    it('open(wire) == plaintext (Decrypt-Seite, Roundtrip)', () => {
+      const key = fromB64(kat.transfer_key_b64);
+      const wire = fromB64(kat.wire_b64);
+      expect(aesGcmOpen(key, wire).toString('utf8')).toBe(kat.plaintext_utf8);
+    });
+    it('Payload-identityPub == derivePub(identityPriv) (Web-Selfcheck greift)', () => {
+      const payload = JSON.parse(kat.plaintext_utf8);
+      const priv = fromB64(payload.identityPriv);
+      expect(b64(pubFromX(priv))).toBe(payload.identityPub);
+    });
+    it('Wire-Layout: nonce(12) || ct || tag(16)', () => {
+      const wire = fromB64(kat.wire_b64);
+      expect(wire.subarray(0, 12)).toEqual(fromB64(kat.nonce_b64));
+      const expectedLen = 12 + Buffer.from(kat.plaintext_utf8, 'utf8').length + 16;
+      expect(wire.length).toBe(expectedLen);
+    });
+  });
+
   describe('hkdf_params — gepinnte KDF-Parameter pro Pfad', () => {
     it('legacy salt/info/hash/length', () => {
       expect(V.hkdf_params.legacy).toEqual({ salt: 'schnack-e2e-v1', info: '', hash: 'SHA-256', length: 32 });

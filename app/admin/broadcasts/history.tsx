@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Badge, EmptyState } from '../ui';
 
 /** Zeile der Server-gerenderten Historie (Datumsfelder als ISO-Strings serialisiert). */
 export interface HistoryEntry {
@@ -25,6 +26,16 @@ interface BroadcastDetail {
     readAt: string | null;
     dismissedAt: string | null;
   }[];
+}
+
+/** Kleine Kennzahl-Pille rechts in der Zeile (z. B. „Gelesen 3/8"). */
+function Pill({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="hidden sm:inline-flex items-center gap-1 text-xs text-neutral-400 tabular-nums">
+      <span className="text-neutral-500">{label}</span>
+      <span className="text-neutral-300">{value}</span>
+    </span>
+  );
 }
 
 /**
@@ -60,7 +71,7 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
   };
 
   if (history.length === 0) {
-    return <p className="text-neutral-500 text-center py-8 text-sm">Noch keine Ankündigungen.</p>;
+    return <EmptyState title="Noch keine Ankündigungen." />;
   }
 
   return (
@@ -73,10 +84,13 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
             <button
               type="button"
               onClick={() => toggle(b.id)}
-              className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-neutral-800/40 transition-colors"
+              aria-expanded={open}
+              className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-neutral-800/40 transition-colors"
             >
               <div className="min-w-0">
-                <p className="text-white text-sm truncate">{b.title}</p>
+                <p className="text-white text-sm truncate max-w-[280px]" title={b.title}>
+                  {b.title}
+                </p>
                 <p className="text-neutral-500 text-xs mt-0.5">
                   {new Date(b.createdAt).toLocaleDateString('de-DE')}
                   {b.expiresAt == null ? (
@@ -89,19 +103,14 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
                 </p>
               </div>
               <div className="flex items-center gap-3 shrink-0">
-                <span className="text-xs text-neutral-400">
-                  Gelesen {b.readCount}/{b.recipientCount}
-                </span>
-                <span className="text-xs text-neutral-500">Entfernt {b.dismissedCount}</span>
-                {b.expiresAt != null && (
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded-full ${
-                      b.expired ? 'bg-neutral-800 text-neutral-500' : 'bg-green-500/20 text-green-400'
-                    }`}
-                  >
-                    {b.expired ? 'Abgelaufen' : 'Aktiv'}
-                  </span>
-                )}
+                <Pill label="Gelesen" value={`${b.readCount}/${b.recipientCount}`} />
+                <Pill label="Entfernt" value={`${b.dismissedCount}`} />
+                {b.expiresAt != null &&
+                  (b.expired ? (
+                    <Badge variant="neutral">Abgelaufen</Badge>
+                  ) : (
+                    <Badge variant="accent">Aktiv</Badge>
+                  ))}
                 <span
                   className={`text-neutral-600 text-xs transition-transform ${open ? 'rotate-180' : ''}`}
                   aria-hidden
@@ -126,7 +135,10 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
                     </p>
                     {detail.linkUrl && (
                       <p className="text-xs text-neutral-400 mb-3">
-                        Button: <span className="text-neutral-300">{detail.linkLabel || 'Mehr erfahren'}</span>{' '}
+                        Button:{' '}
+                        <span className="text-neutral-300">
+                          {detail.linkLabel || 'Mehr erfahren'}
+                        </span>{' '}
                         →{' '}
                         <a
                           href={detail.linkUrl}
@@ -139,22 +151,25 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
                       </p>
                     )}
                     <p className="text-xs font-medium text-neutral-400 mb-1.5">
-                      Empfänger ({detail.recipients.length})
+                      Empfänger ({detail.recipients.length.toLocaleString('de-DE')})
                     </p>
                     <div className="max-h-56 overflow-y-auto rounded-lg border border-neutral-800/60 divide-y divide-neutral-800/40">
                       {detail.recipients.map((r) => (
                         <div
                           key={r.userId}
-                          className="flex items-center justify-between px-3 py-1.5 text-xs"
+                          className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs"
                         >
-                          <span className="text-neutral-300 truncate">
+                          <span
+                            className="text-neutral-300 truncate max-w-[320px]"
+                            title={`${r.name} (${r.email})`}
+                          >
                             {r.name} <span className="text-neutral-600">({r.email})</span>
                           </span>
-                          <span className="shrink-0 ml-3">
+                          <span className="shrink-0">
                             {r.dismissedAt ? (
                               <span className="text-neutral-500">Entfernt</span>
                             ) : r.readAt ? (
-                              <span className="text-green-400">Gelesen</span>
+                              <span className="text-emerald-400">Gelesen</span>
                             ) : (
                               <span className="text-amber-400">Ungelesen</span>
                             )}

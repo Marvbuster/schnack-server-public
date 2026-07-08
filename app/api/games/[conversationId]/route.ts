@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { initialBoard, getScore } from '@/lib/game/othello';
 import { initialState as backgammonInitialState } from '@/lib/game/backgammon';
+import { initialBoardData as schnakeInitialBoardData } from '@/lib/game/schnake';
 
 // GET /api/games/{conversationId} — Aktives Spiel holen
 export async function GET(request: NextRequest, { params }: { params: Promise<{ conversationId: string }> }) {
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: 'inviteMessageId fehlt' }, { status: 400 });
   }
 
-  if (gameType !== 'othello' && gameType !== 'backgammon') {
+  if (gameType !== 'othello' && gameType !== 'backgammon' && gameType !== 'schnake') {
     return NextResponse.json({ error: 'Ungültiger gameType' }, { status: 400 });
   }
 
@@ -90,6 +91,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   if (gameType === 'backgammon') {
     boardData = backgammonInitialState();
+    scoreBlack = 0;
+    scoreWhite = 0;
+  } else if (gameType === 'schnake') {
+    boardData = schnakeInitialBoardData(); // { seed, gridW, gridH, scores{null,null}, details{null,null} }
     scoreBlack = 0;
     scoreWhite = 0;
   } else {

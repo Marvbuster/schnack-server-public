@@ -48,18 +48,19 @@ export async function POST(request: NextRequest) {
     if (contactUserId) {
       targetUser = await prisma.user.findUnique({
         where: { id: contactUserId },
-        select: USER_MINI_SELECT,
+        select: { ...USER_MINI_SELECT, isDeleted: true },
       });
     } else if (email) {
       targetUser = await prisma.user.findUnique({
         where: { email: normalizeEmail(email) },
-        select: USER_MINI_SELECT,
+        select: { ...USER_MINI_SELECT, isDeleted: true },
       });
     } else {
       return NextResponse.json({ error: 'Email oder userId erforderlich' }, { status: 400 });
     }
 
-    if (!targetUser) {
+    // Tombstoned (gelöschte) User sind für andere unsichtbar (Compliance §3).
+    if (!targetUser || targetUser.isDeleted) {
       return NextResponse.json({ error: 'Nutzer nicht gefunden' }, { status: 404 });
     }
 
@@ -67,7 +68,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Kann sich nicht selbst als Kontakt hinzufügen' }, { status: 400 });
     }
 
-    const target = targetUser as UserMini;
+    const { isDeleted: _isDeleted, ...target } = targetUser as UserMini & { isDeleted: boolean };
 
     const [myRow, theirRow] = await Promise.all([
       prisma.contact.findUnique({

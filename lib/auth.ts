@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { NextRequest } from 'next/server';
 import { logger } from '@/lib/logger';
+import { captureClientTelemetry } from '@/lib/client-telemetry';
 
 const JWT_SECRET = process.env.JWT_SECRET!;
 // The `|| '3600'` fallback (and the literal '3600') is dead under the test harness:
@@ -58,6 +59,9 @@ export function getAuthFromRequest(request: NextRequest): AuthUser | null {
   const token = authHeader.slice(7);
   try {
     const decoded = verifyAccessToken(token);
+    // Fire-and-forget Client-Telemetrie (throttled) — rückwärts-Sicht auf Alt-Clients
+    // über den REST-Weg (iOS-Build/Plattform aus UA, X-API-Version als Alters-Indikator).
+    captureClientTelemetry(request, decoded.userId);
     return { userId: decoded.userId, email: decoded.email };
   } catch (err: any) {
     const path = request.nextUrl?.pathname || '?';
