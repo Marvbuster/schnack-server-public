@@ -118,6 +118,7 @@ model User {
   broadcasts     BroadcastRecipient[]
   reportsReceived Report[]       @relation("ReportedUser")
   reportsMade     Report[]       @relation("ReportingUser")
+  messageReactions MessageReaction[]
 
   @@index([email])
   @@index([isOnline])
@@ -327,6 +328,10 @@ model ConversationParticipant {
   joinedAt       DateTime  @default(now())
   leftAt         DateTime?
   isMuted        Boolean   @default(false)
+  // Zeitgesteuertes Stummschalten (specs/mute-conversation.md): null = nicht stumm,
+  // Zukunftsdatum = stumm bis dahin ("für immer" = Sentinel 9999-12-31). Der Push-Filter
+  // vergleicht zur Sendezeit gegen now; isMuted wird daraus abgeleitet.
+  mutedUntil     DateTime?
   isPinned       Boolean   @default(false)
   unreadCount    Int       @default(0)
   lastReadAt     DateTime?
@@ -365,8 +370,15 @@ model Message {
   replyToId      String?
   isForwarded    Boolean     @default(false)
   isEdited       Boolean     @default(false)
+  // Zeitpunkt der letzten Bearbeitung (specs/chat-messaging-v2.md §1/§3) — null = nie bearbeitet.
+  editedAt       DateTime?
   isDeleted      Boolean     @default(false)
   deletedAt      DateTime?
+  // Spiel-Einladung invalidiert (specs/socket-events.md „Invite-Invalidierung"):
+  // gesetzt beim Spielstart auf allen verwaisten GAME-Messages der Conversation.
+  // E2E-bedingt kann der Server invite/accept/decline/result NICHT unterscheiden —
+  // Clients werten das Flag NUR auf invite-Bubbles aus. null = nicht invalidiert.
+  gameInviteCancelledAt DateTime?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
@@ -377,6 +389,7 @@ model Message {
   receipts     MessageReceipt[]
   recipients   MessageRecipient[]
   media        MessageMedia[]
+  reactions    MessageReaction[]
 
   @@index([conversationId, createdAt])
   @@index([senderId])
@@ -400,6 +413,23 @@ model MessageRecipient {
   @@unique([messageId, recipientId])
   @@index([messageId])
   @@index([recipientId])
+}
+
+// Reaktion auf eine Nachricht (specs/chat-messaging-v2.md §5).
+// EINE Reaction pro User pro Message (Upsert ersetzt). Emoji ist ein Klartext-
+// Metadatum (bewusst NICHT E2E — der Server sieht emoji/messageId/userId).
+model MessageReaction {
+  id        String   @id @default(uuid())
+  messageId String
+  userId    String
+  emoji     String
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([messageId])
 }
 
 model MessageMedia {

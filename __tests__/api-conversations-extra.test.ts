@@ -31,6 +31,7 @@ const { prismaMock, sendGroupInvitePushMock } = vi.hoisted(() => {
         findUnique: fn(),
         findMany: fn(),
         update: fn(),
+        updateMany: fn(),
         count: fn(),
         create: fn(),
       },
@@ -1370,7 +1371,12 @@ describe('POST /api/conversations/[id]/messages (membership enforcement)', () =>
 // ===========================================================================
 describe('POST /api/conversations/[id]/hide', () => {
   let io: IoSpy;
-  beforeEach(() => { io = installIoSpy(); });
+  beforeEach(() => {
+    io = installIoSpy();
+    // hide lädt jetzt den Conversation-Typ (DIRECT-Erweiterung, chat-messaging-v2 §2.1);
+    // dieser Block testet weiterhin den unveränderten GROUP-Pfad.
+    prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'GROUP' });
+  });
   afterEach(() => io.restore());
 
   const reqHide = () => authedRequest('/api/conversations/g1/hide', ME, { method: 'POST' });

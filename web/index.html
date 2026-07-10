@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Content-Security-Policy (§5.6): strikte Default-Policy.
+      Same-origin-Setup: der Server serviert das SPA selbst unter <server>/app, daher deckt
+      'self' REST + Socket.io (ws/wss) auf der gleichen Origin ab (auch hinter Reverse-Proxy/
+      Tunnel — die Origin ist dann eben die öffentliche). Zusätzlich:
+        - http/ws localhost:3003 = Dev (Vite :5173 → Server :3003, cross-origin).
+        - der S3/Objektspeicher-Host = direkter GET verschlüsselter Medien-Blobs (connect-src).
+      Beim Self-Hosting den Medien-Host ggf. auf den eigenen S3-Endpoint anpassen. KEINE
+      Wildcard. (Siehe CLAUDE.md § Hosting/CSP.)
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self' http://localhost:3003 ws://localhost:3003 https://s3.amazonaws.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; base-uri 'self'; object-src 'none'"
+    />
+    <meta name="color-scheme" content="dark" />
+    <title>Schnack Web</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

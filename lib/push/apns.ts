@@ -139,7 +139,15 @@ export async function sendPushToConversation(
     },
   });
 
-  const offlineUsers = participants.filter((p) => !p.user.isOnline && p.user.pushToken);
+  // Stummgeschaltete Empfänger ausschließen (specs/mute-conversation.md §4): kein Push,
+  // solange mutedUntil in der Zukunft liegt. In-App (Unread etc.) bleibt unberührt.
+  const now = new Date();
+  const offlineUsers = participants.filter(
+    (p) =>
+      !p.user.isOnline &&
+      p.user.pushToken &&
+      !(p.mutedUntil && p.mutedUntil > now),
+  );
 
   // E2E-Push-Vorschau: pro Empfänger den bereits gespeicherten Ciphertext seiner
   // MessageRecipient-Kopie durchreichen — NUR wenn showPushPreview=true UND es

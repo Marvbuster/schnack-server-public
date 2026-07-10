@@ -27,6 +27,16 @@ RUN npx prisma generate
 # Next.js Build
 RUN npm run build
 
+# Web-Messenger-SPA (QR-Login) bauen — wird zur Laufzeit same-origin unter <server>/app
+# statisch ausgeliefert. web/ ist Teil von "COPY . ." oben. Kein VITE_API_URL nötig:
+# config.ts löst im PROD-Build standardmäßig same-origin (leer) auf.
+# NUR `vite build` (nicht `npm run build` = `tsc -b && vite build`): Prod-Bundling braucht
+# keinen Type-Check, und `tsc` würde hier das @types/react aus dem Parent-`/app/node_modules`
+# ziehen (web/ liegt im Server-Projekt) → Versions-Konflikt. Type-Check bleibt `npm run typecheck` (dev/CI).
+# NODE_ENV=development wie beim Server-`npm ci` oben: Coolify baut mit NODE_ENV=production,
+# und `npm ci` würde dann devDeps (vite, @vitejs/plugin-react) weglassen → Build-Abbruch.
+RUN cd web && NODE_ENV=development npm ci && npx vite build
+
 # --- Production Stage ---
 FROM node:22-alpine
 
@@ -52,6 +62,9 @@ COPY --from=builder /app/.next ./.next
 # Statische Assets: Next served public/ zur LAUFZEIT vom Dateisystem (nicht aus .next
 # gebündelt!) — ohne diese Zeile 404en install.sh, APK-Download & alle public/-Dateien.
 COPY --from=builder /app/public ./public
+# Web-Messenger-SPA: server.js liest web/dist zur LAUFZEIT vom Dateisystem (wie public/)
+# und serviert es unter /app — ohne diese Zeile 404't der Web-Client.
+COPY --from=builder /app/web/dist ./web/dist
 COPY --from=builder /app/server.js ./server.js
 # server.js läuft als rohe Quelle und importiert lib/rate-limit.js zur Laufzeit.
 COPY --from=builder /app/lib ./lib

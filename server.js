@@ -1,4 +1,6 @@
 import { createServer } from "node:http";
+import { createReadStream, statSync } from "node:fs";
+import { extname, resolve as resolvePath, sep as pathSep } from "node:path";
 import next from "next";
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
@@ -74,6 +76,82 @@ const webAppOrigins = (process.env.WEB_APP_ORIGINS || "")
   .filter(Boolean);
 const webAppOriginSet = new Set(webAppOrigins);
 
+// --- Web-Messenger-SPA (QR-Login) statisch unter /app -------------------------
+// Self-Hoster bekommen den Web-Client automatisch mit: der Server serviert das
+// gebaute Vite-SPA (web/dist) same-origin unter <server>/app — kein separater
+// Service/keine Sub-Domain nötig. server.js liest web/dist zur LAUFZEIT vom
+// Dateisystem (analog Next's public/) — NUR Node-Builtins, KEINE neue Dependency.
+const WEB_DIST = resolvePath(process.cwd(), "web", "dist");
+const WEB_INDEX = resolvePath(WEB_DIST, "index.html");
+
+const WEB_MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+// Datei streamen; bei Fehler (fehlt/nicht lesbar) 404 statt Crash.
+function streamWebFile(res, filePath) {
+  const type = WEB_MIME[extname(filePath).toLowerCase()] || "application/octet-stream";
+  const stream = createReadStream(filePath);
+  stream.on("open", () => res.writeHead(200, { "Content-Type": type }));
+  stream.on("error", () => {
+    if (!res.headersSent) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    }
+    res.end("Not found");
+  });
+  stream.pipe(res);
+}
+
+// Bedient /app und /app/*. SPA nutzt KEIN URL-Routing, aber /app (ohne konkrete
+// Datei) muss index.html laden; existierende Assets werden direkt ausgeliefert,
+// alles andere fällt auf index.html zurück (SPA-Fallback). Pfad-Traversal via
+// resolve + Prefix-Check gegen WEB_DIST abgesichert (kein ../-Ausbruch).
+function serveWebApp(req, res, pathname) {
+  const rel = pathname.slice("/app".length); // "" | "/" | "/assets/x.js" ...
+  if (rel === "" || rel === "/") {
+    streamWebFile(res, WEB_INDEX);
+    return;
+  }
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rel.replace(/^\/+/, ""));
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad request");
+    return;
+  }
+  const target = resolvePath(WEB_DIST, decoded);
+  // Muss innerhalb WEB_DIST liegen (Prefix-Check inkl. Separator gegen ..-Ausbruch).
+  if (target !== WEB_DIST && !target.startsWith(WEB_DIST + pathSep)) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden");
+    return;
+  }
+  try {
+    if (statSync(target).isFile()) {
+      streamWebFile(res, target);
+      return;
+    }
+  } catch {
+    // Datei fehlt → SPA-Fallback.
+  }
+  streamWebFile(res, WEB_INDEX);
+}
+
 const app = next({ dev, hostname, port });
 const handler = app.getRequestHandler();
 
@@ -116,6 +194,13 @@ function gate(req, res) {
       res.end(JSON.stringify({ error: "Zu viele Anfragen. Bitte später erneut.", code: "RATE_LIMITED" }));
       return;
     }
+  }
+
+  // Web-Messenger-SPA (QR-Login) statisch unter /app bedienen — VOR Next.
+  // /api & /socket.io beginnen nicht mit /app und bleiben unberührt.
+  if (pathname === "/app" || pathname.startsWith("/app/")) {
+    serveWebApp(req, res, pathname);
+    return;
   }
 
   return handler(req, res);
@@ -404,6 +489,10 @@ app.prepare().then(() => {
       }
     });
 
+    // DEPRECATED (specs/chat-messaging-v2.md §3.2): relayed ohne Persistenz.
+    // Clients nutzen stattdessen PATCH /api/conversations/[id]/messages/[messageId],
+    // der message:edited per-recipient emittiert UND persistiert (isEdited/editedAt).
+    // Handler bleibt vorerst für Alt-Clients stehen.
     socket.on('message:edit', (data) => {
       socket.to(`conversation:${data.conversationId}`).emit('message:edited', {
         messageId: data.messageId,

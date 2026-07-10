@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig, configDefaults } from 'vitest/config';
 import { config as loadEnvFile } from 'dotenv';
 import path from 'path';
 
@@ -14,6 +14,10 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // web/ ist der eigenständige Vite/React-Web-Messenger mit eigener Vitest-Suite
+    // (cd web && npm test). Nicht in die Server-Suite ziehen — sonst liefe seine
+    // kat.test.ts mit falschem cwd (SSOT-Vektorpfad relativ zu web/, nicht Server-Root).
+    exclude: [...configDefaults.exclude, 'web/**'],
     // Live-Integration-Setup läuft jetzt über den Invite-Flow (Prisma-Insert + redeem +
     // login pro User) statt eines einzelnen register-Calls. Unter voller Suite-Parallelität
     // braucht ein beforeAll dafür mehr als die 10s-Default-Toleranz.

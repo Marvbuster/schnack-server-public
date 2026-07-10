@@ -65,8 +65,18 @@ export async function GET(
         mediaDuration: true,
         replyToId: true,
         isEdited: true,
+        editedAt: true,
         isDeleted: true,
+        // Invite-Invalidierung (specs/socket-events.md): null = nicht invalidiert.
+        // Nur auf invite-Bubbles (type GAME) semantisch relevant.
+        gameInviteCancelledAt: true,
         createdAt: true,
+        // Reaktionen (specs/chat-messaging-v2.md §5.3): rohe Rows, createdAt asc —
+        // der Client aggregiert selbst zu Badges. [] wenn keine.
+        reactions: {
+          select: { userId: true, emoji: true },
+          orderBy: { createdAt: 'asc' },
+        },
         // FREEZE (Spec §6): für Ex-Mitglieder KEINE receipts — der Häkchen-Zustand nach
         // dem Austritt geht sie nichts an; das Archiv zeigt eigene Nachrichten als „gesendet".
         ...(isExMember
@@ -223,6 +233,14 @@ export async function POST(
       }
 
       return msg;
+    });
+
+    // Auto-Unhide (specs/chat-messaging-v2.md §2.2, WhatsApp-Verhalten): ein
+    // versteckter Chat taucht bei neuer Nachricht wieder auf. GROUP-safe:
+    // Ex-Mitglieder haben leftAt != null und bleiben versteckt.
+    await prisma.conversationParticipant.updateMany({
+      where: { conversationId, leftAt: null, hiddenAt: { not: null } },
+      data: { hiddenAt: null },
     });
 
     // Update conversation preview + timestamp

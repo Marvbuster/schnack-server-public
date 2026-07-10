@@ -25,6 +25,28 @@ export function isRecordNotFound(err: unknown): boolean {
  * (specs/e2e-multidevice-history.md §3.2). Der Server bleibt blind — er prüft
  * nur das FORMAT, nicht die kryptografische Gültigkeit.
  */
+/**
+ * Reaction-Emoji-Validierung (specs/chat-messaging-v2.md §5.1, Regel §4.1 Punkt 4):
+ * genau EIN Extended-Grapheme-Cluster (Intl.Segmenter), dessen erster Unicode-
+ * Scalar `Emoji_Presentation=Yes` hat ODER (`Emoji=Yes` UND der Cluster besteht
+ * aus mehr als einem Scalar — deckt VS16-Formen ❤️ und Keycaps 1️⃣ ab, schließt
+ * nackte Ziffern/#/&#42;/ASCII als Einzel-Scalar-Cluster aus).
+ *
+ * Längen-Cap 32 UTF-16-Units: eine ZWJ-Kette zählt als EIN Grapheme-Cluster und
+ * wäre sonst beliebig lang aufblasbar (DoS auf DB/Payload). 32 deckt jedes
+ * legitime Emoji ab (längste ZWJ-Familien ≈ 25 Units).
+ */
+export function isSingleEmoji(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 32) return false;
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const clusters = Array.from(segmenter.segment(value));
+  if (clusters.length !== 1) return false;
+  const scalars = Array.from(clusters[0].segment); // Code-Point-Iteration
+  const first = scalars[0];
+  if (/^\p{Emoji_Presentation}$/u.test(first)) return true;
+  return scalars.length > 1 && /^\p{Emoji}$/u.test(first);
+}
+
 export function isValidIdentityKey(value: unknown): boolean {
   if (typeof value !== 'string' || value.length === 0) return false;
   try {

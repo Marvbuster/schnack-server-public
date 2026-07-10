@@ -61,7 +61,10 @@ export async function GET(request: NextRequest) {
         lastMessageSenderId: lastMsg?.senderId ?? null,
         unreadCount: p.unreadCount,
         isPinned: p.isPinned,
-        isMuted: p.isMuted,
+        // Stummschaltung (specs/mute-conversation.md): mutedUntil ist die Wahrheit,
+        // isMuted wird daraus zur Antwortzeit abgeleitet (Zukunftsdatum = stumm).
+        mutedUntil: p.mutedUntil ? p.mutedUntil.toISOString() : null,
+        isMuted: p.mutedUntil != null && p.mutedUntil.getTime() > Date.now(),
         // Eigener Mitgliedsstatus: false = verlassenes Nur-Lese-Archiv (Spec §6).
         isMember: p.leftAt == null,
         participants: p.conversation.participants.map((pp) => maskPresence(pp.user)),
@@ -116,6 +119,14 @@ export async function POST(request: NextRequest) {
     });
 
     if (existing) {
+      // Auto-Unhide (specs/chat-messaging-v2.md §2.2): der Anfragende holt einen
+      // ggf. versteckten DIRECT-Chat zurück in seine Liste — NUR die eigene Row;
+      // der andere Teilnehmer bleibt ggf. versteckt.
+      await prisma.conversationParticipant.updateMany({
+        where: { conversationId: existing.id, userId: auth.userId, hiddenAt: { not: null } },
+        data: { hiddenAt: null },
+      });
+
       const mapped = {
         ...existing,
         // Frisch erstellte/aufgerufene 1:1 → Ersteller ist Mitglied (Shape-Konsistenz
@@ -162,6 +173,7 @@ export async function POST(request: NextRequest) {
       lastMessagePreview: null,
       unreadCount: 0,
       isPinned: false,
+      mutedUntil: null,
       isMuted: false,
       // Ersteller ist Mitglied (Shape-Konsistenz zur Liste — Spec §6).
       isMember: true,

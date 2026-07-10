@@ -15,25 +15,32 @@ import { authedRequest, makeRequest, params, installIoSpy } from './helpers/requ
 // ---------------------------------------------------------------------------
 
 // --- Prisma mock -----------------------------------------------------------
-const { gameSessionMock, participantMock, messageMock } = vi.hoisted(() => ({
-  gameSessionMock: {
+const { gameSessionMock, participantMock, messageMock, executeRawMock, transactionMock } = vi.hoisted(() => {
+  const gameSessionMock = {
     findFirst: vi.fn(),
+    findMany: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
-  },
-  participantMock: {
-    findFirst: vi.fn(),
-  },
-  messageMock: {
-    findFirst: vi.fn(),
-  },
-}));
+  };
+  const participantMock = { findFirst: vi.fn(), findMany: vi.fn() };
+  const messageMock = { findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() };
+  // Advisory-Lock ($executeRaw) im Create-Flow — Spy, damit Tests die
+  // Lock-vor-Check-Reihenfolge verifizieren können.
+  const executeRawMock = vi.fn().mockResolvedValue([]);
+  // Interaktive Transaktion: führt den Callback mit einem tx-Client aus,
+  // der dieselben Model-Mocks teilt (Verhalten wie der echte Client).
+  const transactionMock = vi.fn(async (fn: (tx: unknown) => unknown) =>
+    fn({ gameSession: gameSessionMock, message: messageMock, $executeRaw: executeRawMock }),
+  );
+  return { gameSessionMock, participantMock, messageMock, executeRawMock, transactionMock };
+});
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     gameSession: gameSessionMock,
     conversationParticipant: participantMock,
     message: messageMock,
+    $transaction: transactionMock,
   },
 }));
 
@@ -119,6 +126,12 @@ let io: ReturnType<typeof installIoSpy>;
 beforeEach(() => {
   vi.clearAllMocks();
   io = installIoSpy();
+  // Invite-Invalidierung (Create-Flow): Defaults = keine verwaisten Invites,
+  // keine weiteren Sessions — Tests überschreiben gezielt.
+  gameSessionMock.findMany.mockResolvedValue([]);
+  messageMock.findMany.mockResolvedValue([]);
+  messageMock.updateMany.mockResolvedValue({ count: 0 });
+  participantMock.findMany.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -225,25 +238,83 @@ describe('POST /api/games/[conversationId] (create)', () => {
     expect(gameSessionMock.create).not.toHaveBeenCalled();
   });
 
-  it('finishes the old game when a different gameType is active, then creates the new one', async () => {
+  it('409 GAME_ALREADY_ACTIVE when a different gameType is active (does NOT kill or replace it)', async () => {
     participantMock.findFirst.mockResolvedValue({ id: 'cp' });
     gameSessionMock.findFirst.mockResolvedValue(othelloSession({ id: 'old-othello' }));
     messageMock.findFirst.mockResolvedValue({ senderId: WHITE });
-    gameSessionMock.update.mockResolvedValue({});
-    gameSessionMock.create.mockImplementation(({ data }: any) => ({ id: 'new-bg', ...data }));
 
     const res = await CREATE(
       authedRequest(`/api/games/${CONV}`, BLACK, { method: 'POST', body: { inviteMessageId: 'm', gameType: 'backgammon' } }),
       p(),
     );
-    expect(res.status).toBe(200);
-    // old othello session got force-finished as a draw
-    expect(gameSessionMock.update).toHaveBeenCalledWith({
-      where: { id: 'old-othello' },
-      data: { status: 'FINISHED', winner: 'draw' },
-    });
+    expect(res.status).toBe(409);
     const json = await res.json();
-    expect(json.data.gameType).toBe('backgammon');
+    expect(json.code).toBe('GAME_ALREADY_ACTIVE');
+    expect(json.error).toBe('In diesem Chat läuft bereits ein Spiel');
+    // the running othello stays untouched, no second session is created
+    expect(gameSessionMock.update).not.toHaveBeenCalled();
+    expect(gameSessionMock.create).not.toHaveBeenCalled();
+  });
+
+  it('guard runs inside a transaction, behind the per-conversation advisory lock (race safety)', async () => {
+    participantMock.findFirst.mockResolvedValue({ id: 'cp' });
+    gameSessionMock.findFirst.mockResolvedValue(null);
+    messageMock.findFirst.mockResolvedValue({ senderId: WHITE });
+    gameSessionMock.create.mockImplementation(({ data }: any) => ({ id: 'gs-new', ...data }));
+
+    const res = await CREATE(
+      authedRequest(`/api/games/${CONV}`, BLACK, { method: 'POST', body: { inviteMessageId: 'invite-1' } }),
+      p(),
+    );
+    expect(res.status).toBe(200);
+
+    // check + create happen inside prisma.$transaction
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+    // pg_advisory_xact_lock is taken BEFORE the active-game check and the create
+    expect(executeRawMock).toHaveBeenCalledTimes(1);
+    const lockOrder = executeRawMock.mock.invocationCallOrder[0];
+    const checkOrder = gameSessionMock.findFirst.mock.invocationCallOrder[0];
+    const createOrder = gameSessionMock.create.mock.invocationCallOrder[0];
+    expect(lockOrder).toBeLessThan(checkOrder);
+    expect(checkOrder).toBeLessThan(createOrder);
+    // the lock statement is scoped to this conversation
+    const [strings, ...values] = executeRawMock.mock.calls[0];
+    expect(strings.join('?')).toContain('pg_advisory_xact_lock');
+    expect(values).toContain(CONV);
+  });
+
+  it('active-game guard is scoped to THIS conversation (games in other conversations do not block)', async () => {
+    participantMock.findFirst.mockResolvedValue({ id: 'cp' });
+    gameSessionMock.findFirst.mockResolvedValue(null); // no active game in CONV
+    messageMock.findFirst.mockResolvedValue({ senderId: WHITE });
+    gameSessionMock.create.mockImplementation(({ data }: any) => ({ id: 'gs-new', ...data }));
+
+    const res = await CREATE(
+      authedRequest(`/api/games/${CONV}`, BLACK, { method: 'POST', body: { inviteMessageId: 'invite-1' } }),
+      p(),
+    );
+    expect(res.status).toBe(200);
+    expect(gameSessionMock.findFirst).toHaveBeenCalledWith({
+      where: { conversationId: CONV, status: 'ACTIVE' },
+    });
+    expect(gameSessionMock.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('race loser (simultaneous start of a second game type) gets 409, no second session', async () => {
+    // Simulates the production race: request A already created othello inside its
+    // locked transaction; request B acquires the lock afterwards and now SEES the
+    // active othello during its check → must be rejected, not create schnake.
+    participantMock.findFirst.mockResolvedValue({ id: 'cp' });
+    gameSessionMock.findFirst.mockResolvedValue(othelloSession({ id: 'winner-othello' }));
+    messageMock.findFirst.mockResolvedValue({ senderId: WHITE });
+
+    const res = await CREATE(
+      authedRequest(`/api/games/${CONV}`, WHITE, { method: 'POST', body: { inviteMessageId: 'invite-schnake', gameType: 'schnake' } }),
+      p(),
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe('GAME_ALREADY_ACTIVE');
+    expect(gameSessionMock.create).not.toHaveBeenCalled();
   });
 
   it('404 when invite message not found', async () => {
@@ -315,6 +386,123 @@ describe('POST /api/games/[conversationId] (create)', () => {
     expect(raw).not.toContain('password');
     expect(raw).not.toContain('passwordhash');
     expect(raw).not.toContain('privatekey');
+  });
+});
+
+// ===========================================================================
+// Invite-Invalidierung beim Spielstart (specs/socket-events.md)
+// ===========================================================================
+describe('POST /api/games/[conversationId] (create) — Invite-Invalidierung', () => {
+  function happyCreate() {
+    participantMock.findFirst.mockResolvedValue({ id: 'cp' });
+    gameSessionMock.findFirst.mockResolvedValue(null);
+    messageMock.findFirst.mockResolvedValue({ senderId: WHITE });
+    gameSessionMock.create.mockImplementation(({ data }: any) => ({ id: 'gs-new', ...data }));
+  }
+  const createReq = () =>
+    authedRequest(`/api/games/${CONV}`, BLACK, {
+      method: 'POST',
+      body: { inviteMessageId: 'invite-1' },
+    });
+
+  it('flaggt verwaiste GAME-Messages (gameInviteCancelledAt) — Session-Invites bleiben verschont', async () => {
+    happyCreate();
+    // Sessions (inkl. der frisch erstellten + einer alten FINISHED) beanspruchen ihre Invites.
+    gameSessionMock.findMany.mockResolvedValue([
+      { inviteMessageId: 'invite-1' },
+      { inviteMessageId: 'invite-finished' },
+    ]);
+    messageMock.findMany.mockResolvedValue([{ id: 'orphan-a' }, { id: 'orphan-b' }]);
+    messageMock.updateMany.mockResolvedValue({ count: 2 });
+
+    const res = await CREATE(createReq(), p());
+    expect(res.status).toBe(200);
+
+    // Kandidaten-Query: nur GAME, nicht gelöscht, noch nicht geflaggt, KEIN Session-Invite.
+    expect(messageMock.findMany).toHaveBeenCalledWith({
+      where: {
+        conversationId: CONV,
+        type: 'GAME',
+        isDeleted: false,
+        gameInviteCancelledAt: null,
+        id: { notIn: ['invite-1', 'invite-finished'] },
+      },
+      select: { id: true },
+    });
+    const upd = messageMock.updateMany.mock.calls[0][0];
+    expect(upd.where).toEqual({ id: { in: ['orphan-a', 'orphan-b'] } });
+    expect(upd.data.gameInviteCancelledAt).toBeInstanceOf(Date);
+  });
+
+  it('emittiert game:invites-cancelled an ALLE aktiven Teilnehmer INKL. Actor', async () => {
+    happyCreate();
+    gameSessionMock.findMany.mockResolvedValue([{ inviteMessageId: 'invite-1' }]);
+    messageMock.findMany.mockResolvedValue([{ id: 'orphan-a' }]);
+    messageMock.updateMany.mockResolvedValue({ count: 1 });
+    participantMock.findMany.mockResolvedValue([{ userId: BLACK }, { userId: WHITE }]);
+
+    const res = await CREATE(createReq(), p());
+    expect(res.status).toBe(200);
+
+    for (const uid of [BLACK, WHITE]) {
+      const events = io.emittedTo(`user:${uid}`).filter((e) => e.event === 'game:invites-cancelled');
+      expect(events).toHaveLength(1);
+      expect(events[0].payload).toEqual({
+        conversationId: CONV,
+        messageIds: ['orphan-a'],
+        acceptedInviteMessageId: 'invite-1',
+        cancelledAt: (events[0].payload as any).cancelledAt,
+      });
+      expect(typeof (events[0].payload as any).cancelledAt).toBe('string');
+    }
+  });
+
+  it('keine verwaisten Invites → kein updateMany, KEIN Event', async () => {
+    happyCreate();
+    gameSessionMock.findMany.mockResolvedValue([{ inviteMessageId: 'invite-1' }]);
+    messageMock.findMany.mockResolvedValue([]);
+
+    const res = await CREATE(createReq(), p());
+    expect(res.status).toBe(200);
+    expect(messageMock.updateMany).not.toHaveBeenCalled();
+    expect(io.emitted.filter((e) => e.event === 'game:invites-cancelled')).toHaveLength(0);
+  });
+
+  it('läuft INNERHALB der Advisory-Lock-Transaktion (rennsicher)', async () => {
+    happyCreate();
+    gameSessionMock.findMany.mockResolvedValue([{ inviteMessageId: 'invite-1' }]);
+    messageMock.findMany.mockResolvedValue([{ id: 'orphan-a' }]);
+    messageMock.updateMany.mockResolvedValue({ count: 1 });
+
+    await CREATE(createReq(), p());
+
+    const lockOrder = executeRawMock.mock.invocationCallOrder[0];
+    const updateOrder = messageMock.updateMany.mock.invocationCallOrder[0];
+    expect(lockOrder).toBeLessThan(updateOrder);
+    // updateMany lief im tx-Callback (Transaktion umschließt die Invalidierung).
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('conflict (409) und existing (idempotent) invalidieren NICHTS', async () => {
+    participantMock.findFirst.mockResolvedValue({ id: 'cp' });
+    gameSessionMock.findFirst.mockResolvedValue(othelloSession({ id: 'running' }));
+
+    // existing (gleicher Typ, idempotent)
+    let res = await CREATE(createReq(), p());
+    expect(res.status).toBe(200);
+
+    // conflict (anderer Typ)
+    res = await CREATE(
+      authedRequest(`/api/games/${CONV}`, BLACK, {
+        method: 'POST',
+        body: { inviteMessageId: 'invite-bg', gameType: 'backgammon' },
+      }),
+      p(),
+    );
+    expect(res.status).toBe(409);
+
+    expect(messageMock.updateMany).not.toHaveBeenCalled();
+    expect(io.emitted.filter((e) => e.event === 'game:invites-cancelled')).toHaveLength(0);
   });
 });
 
