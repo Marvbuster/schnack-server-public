@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
+import { apiError } from '@/lib/i18n';
 import { handleRouteError } from '@/lib/route-utils';
 
 // POST: Decline an incoming friend request.
@@ -10,8 +11,8 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const { id } = await params;
@@ -22,7 +23,7 @@ export async function POST(
     });
 
     if (!pending) {
-      return NextResponse.json({ error: 'Anfrage nicht gefunden' }, { status: 404 });
+      return apiError(request, 'CONTACT_REQUEST_NOT_FOUND', 404);
     }
 
     await prisma.contact.delete({ where: { id: pending.id } });
@@ -35,6 +36,6 @@ export async function POST(
 
     return NextResponse.json({ data: { success: true } });
   } catch (err) {
-    return handleRouteError(err, 'Anfrage konnte nicht abgelehnt werden');
+    return handleRouteError(request, err, 'Anfrage konnte nicht abgelehnt werden');
   }
 }

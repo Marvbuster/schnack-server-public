@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
+import { apiError } from '@/lib/i18n';
 import { isValidMove, makeMove, getValidMoves, isGameOver, getScore, opponent } from '@/lib/game/othello';
 import type { Board, Player } from '@/lib/game/othello';
 
 // POST /api/games/{conversationId}/move
 export async function POST(request: NextRequest, { params }: { params: Promise<{ conversationId: string }> }) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Nicht autorisiert' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   const { conversationId } = await params;
   const body = await request.json();
@@ -17,14 +18,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     where: { conversationId, status: 'ACTIVE' },
   });
   if (!session) {
-    return NextResponse.json({ error: 'Kein aktives Spiel' }, { status: 404 });
+    return apiError(request, 'GAME_NOT_ACTIVE', 404);
   }
 
   // Spieler-Farbe bestimmen
   let myColor: Player;
   if (auth.userId === session.playerBlack) myColor = 'B';
   else if (auth.userId === session.playerWhite) myColor = 'W';
-  else return NextResponse.json({ error: 'Kein Spielteilnehmer' }, { status: 403 });
+  else return apiError(request, 'GAME_NOT_PARTICIPANT', 403);
 
   let board = JSON.parse(session.board) as Board;
   let currentPlayer = session.currentPlayer as Player;
@@ -72,13 +73,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   // Am-Zug-Check
   if (currentPlayer !== myColor) {
-    return NextResponse.json({ error: 'Nicht am Zug' }, { status: 403 });
+    return apiError(request, 'GAME_NOT_YOUR_TURN', 403);
   }
 
   // Pass
   if (body.action === 'pass') {
     if (getValidMoves(board, myColor).length > 0) {
-      return NextResponse.json({ error: 'Passen nicht erlaubt — gültige Züge vorhanden' }, { status: 400 });
+      return apiError(request, 'GAME_PASS_NOT_ALLOWED', 400);
     }
     currentPlayer = opponent(myColor);
 
@@ -93,11 +94,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   else {
     const { row, col } = body;
     if (row === undefined || col === undefined) {
-      return NextResponse.json({ error: 'row und col fehlen' }, { status: 400 });
+      return apiError(request, 'GAME_MOVE_COORDS_REQUIRED', 400);
     }
 
     if (!isValidMove(board, myColor, row, col)) {
-      return NextResponse.json({ error: 'Ungültiger Zug' }, { status: 400 });
+      return apiError(request, 'GAME_INVALID_MOVE', 400);
     }
 
     const result = makeMove(board, myColor, row, col);

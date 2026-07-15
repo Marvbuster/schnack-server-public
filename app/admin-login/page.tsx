@@ -2,9 +2,11 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useUiI18n } from '@/lib/i18n/ui/provider';
 
 export default function AdminLoginPage() {
   const router = useRouter();
+  const { t } = useUiI18n();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -25,13 +27,13 @@ export default function AdminLoginPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        setError(data.error || 'Anmeldung fehlgeschlagen');
+        setError(data.error || t('admin.login.failed'));
         return;
       }
 
       router.push('/admin');
     } catch {
-      setError('Verbindungsfehler');
+      setError(t('admin.common.connection_error'));
     } finally {
       setLoading(false);
     }
@@ -53,7 +55,7 @@ export default function AdminLoginPage() {
 
           <div>
             <label htmlFor="email" className="block text-sm text-neutral-400 mb-1">
-              E-Mail
+              {t('admin.common.email')}
             </label>
             <input
               id="email"
@@ -69,7 +71,7 @@ export default function AdminLoginPage() {
 
           <div>
             <label htmlFor="password" className="block text-sm text-neutral-400 mb-1">
-              Passwort
+              {t('admin.common.password')}
             </label>
             <input
               id="password"
@@ -86,7 +88,7 @@ export default function AdminLoginPage() {
             disabled={loading}
             className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-600/50 text-white font-medium rounded-lg transition-colors"
           >
-            {loading ? 'Anmelden...' : 'Anmelden'}
+            {loading ? t('admin.login.submitting') : t('admin.login.submit')}
           </button>
         </form>
       </div>

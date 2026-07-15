@@ -84,6 +84,15 @@ model User {
   isOnline      Boolean   @default(false)
   pushToken     String?
   pushPlatform  String?
+  // Beim POST /api/push/register gespeicherte Geräte-Locale (de|en|fr) — der
+  // Server rendert die Push-Templates (Neue Nachricht/Ankündigung/Gruppen-
+  // Einladung) in dieser Sprache (specs/i18n.md G8/§3.3, Entscheidung E9).
+  // Additiv/optional: fehlt sie (Altclient/unbekannter Wert) → Fallback DE.
+  pushLocale    String?
+  // PushKit-VoIP-Device-Token (nur iOS; specs/video-calls.md §14): der Alert-
+  // Token (pushToken) ist für apns-push-type:voip unbrauchbar (BadDeviceToken).
+  // NULL = kein VoIP-Push möglich → lib/push/voip.js überspringt den iOS-Push.
+  voipPushToken String?
   // Client-Telemetrie: beim Socket-Connect erfasst. lastPlatform/lastApiVersion/
   // lastUserAgent sind rückwirkend aus dem Handshake ableitbar (auch für Alt-Clients);
   // lastAppVersion/lastAppBuild kommen aus X-Client-* Headern (neue Builds, exakt),
@@ -94,6 +103,10 @@ model User {
   lastAppBuild    String?
   lastUserAgent   String?
   isActive      Boolean   @default(true)
+  // Token-Widerruf (Audit #14/#16): in jedes Access-JWT eingebettet; getAuthFromRequest +
+  // Socket-io.use vergleichen die Token-Version mit diesem Feld. Bump bei Passwort-/E-Mail-
+  // Change und Admin-Deaktivierung invalidiert damit SOFORT alle bestehenden Access-Tokens.
+  tokenVersion  Int       @default(0)
   // Konto-Löschung als anonymer Tombstone (specs/appstore-compliance.md §1).
   // Zeile bleibt für FK-Auflösung (Messages/GameSessions/Gruppen → "Gelöschter
   // Nutzer"), personenbezogene Daten + Krypto-Material werden aber gepurged.
@@ -529,4 +542,31 @@ model BroadcastRecipient {
 
   @@unique([broadcastId, userId])
   @@index([userId])
+}
+
+// ===========================================
+// CALLS (1:1 WebRTC — specs/video-calls.md §7)
+// Reine Metadaten: wer/wann/Dauer/Status. NIEMALS Signaling-`payload`
+// (SDP/ICE-Ciphertext) persistieren. Bewusst OHNE FK-Relationen
+// (kein Eingriff in bestehende Modelle, kein Cascade-Risiko).
+// ===========================================
+
+model Call {
+  id             String    @id                 // = callId (client-UUID v4)
+  conversationId String                        // bewusst OHNE FK-Relation (kein Eingriff in bestehende Modelle, kein Cascade-Risiko)
+  callerId       String
+  calleeId       String
+  media          String                        // "audio" | "video"
+  status         String                        // "ringing" | "answered" | "completed" | "missed" | "declined" | "failed"
+  startedAt      DateTime  @default(now())
+  answeredAt     DateTime?
+  endedAt        DateTime?
+  // Wer den Call terminal beendet hat (specs/video-calls.md §15.3):
+  // "caller" | "callee" | null — hangup → Seite des Senders, declined → callee,
+  // cancel→missed → caller, Sweep-Backstop → null.
+  endedBy        String?
+
+  @@index([callerId, startedAt])
+  @@index([calleeId, startedAt])
+  @@index([conversationId, startedAt])
 }

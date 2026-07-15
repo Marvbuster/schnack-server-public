@@ -159,7 +159,14 @@ setRefreshHandler(async () => {
     useAuthStore.setState({ token: res.token });
     if (useAuthStore.getState().status === "loggedIn") connectSocket(res.token);
     return true;
-  } catch {
+  } catch (e) {
+    // Token-Widerruf (Audit #14/#16): lehnt der Server den Refresh explizit ab (401/403 —
+    // Refresh-Token revoked/abgelaufen, z. B. nach Passwort-/E-Mail-Change auf dem Handy), ist
+    // die Session tot → sauber ausloggen. Transiente Netz-/Serverfehler behalten die Session
+    // (kein Logout-Loop bei kurzer Offline-Phase).
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+      void useAuthStore.getState().logout();
+    }
     return false;
   }
 });

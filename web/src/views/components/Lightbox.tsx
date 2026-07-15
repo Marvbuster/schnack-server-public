@@ -4,6 +4,7 @@
 // das Overlay über der gesamten App liegt (unabhängig vom Chat-Scrollcontainer).
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useI18n } from "../../i18n";
 import { downloadObjectUrl } from "./download";
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
 }
 
 export default function Lightbox({ url, filename, onClose }: Props) {
+  const { t } = useI18n();
   const [zoomed, setZoomed] = useState(false);
 
   useEffect(() => {
@@ -28,13 +30,18 @@ export default function Lightbox({ url, filename, onClose }: Props) {
       <div className="lightbox-toolbar" onClick={(e) => e.stopPropagation()}>
         <button
           className="lightbox-btn"
-          title="Herunterladen"
-          aria-label="Herunterladen"
+          title={t("media.download")}
+          aria-label={t("media.download")}
           onClick={() => downloadObjectUrl(url, filename)}
         >
           ⤓
         </button>
-        <button className="lightbox-btn" title="Schließen" aria-label="Schließen" onClick={onClose}>
+        <button
+          className="lightbox-btn"
+          title={t("common.close")}
+          aria-label={t("common.close")}
+          onClick={onClose}
+        >
           ✕
         </button>
       </div>

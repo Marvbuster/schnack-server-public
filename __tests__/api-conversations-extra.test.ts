@@ -103,13 +103,13 @@ describe('POST /api/conversations (direct)', () => {
   it('401 when unauthenticated (no Bearer token)', async () => {
     const res = await createDirect(makeRequest('/api/conversations', { method: 'POST', body: { participantId: OTHER } }));
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('400 when participantId is missing', async () => {
     const res = await createDirect(authedRequest('/api/conversations', ME, { method: 'POST', body: {} }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'participantId erforderlich' });
+    expect((await res.json()).code).toBe('CONV_INVALID_REQUEST');
   });
 
   it('400 when trying to start a conversation with yourself', async () => {
@@ -117,7 +117,7 @@ describe('POST /api/conversations (direct)', () => {
       authedRequest('/api/conversations', ME, { method: 'POST', body: { participantId: ME } }),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Kann keine Konversation mit sich selbst erstellen' });
+    expect((await res.json()).code).toBe('CONV_SELF_NOT_ALLOWED');
   });
 
   it('returns the existing conversation (mapping pp.user) without creating', async () => {
@@ -197,7 +197,7 @@ describe('POST /api/conversations (direct)', () => {
     );
     expect(res.status).toBe(500);
     const json = await res.json();
-    expect(json).toEqual({ error: 'Fehler beim Erstellen der Konversation' });
+    expect(json).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
     // internal error string must not leak
     expect(JSON.stringify(json)).not.toContain('db boom');
   });
@@ -209,7 +209,7 @@ describe('POST /api/conversations (direct)', () => {
       authedRequest('/api/conversations', ME, { method: 'POST', body: MALFORMED_BODY }),
     );
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Fehler beim Erstellen der Konversation' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -220,7 +220,7 @@ describe('GET /api/conversations (list)', () => {
   it('401 when unauthenticated', async () => {
     const res = await listConversations(makeRequest('/api/conversations'));
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('prefers the per-recipient encrypted copy for the preview (E2E merge)', async () => {
@@ -318,7 +318,7 @@ describe('GET /api/conversations (list)', () => {
     prismaMock.conversationParticipant.findMany.mockRejectedValue(new Error('db down'));
     const res = await listConversations(authedRequest('/api/conversations', ME));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Konversationen konnten nicht geladen werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 
   // ── Presence masking (Spec §B2) ─────────────────────────────────────────
@@ -428,7 +428,7 @@ describe('POST /api/conversations/group', () => {
       makeRequest('/api/conversations/group', { method: 'POST', body: { name: 'G', participantIds: [OTHER] } }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('400 when name is blank (whitespace only)', async () => {
@@ -436,7 +436,7 @@ describe('POST /api/conversations/group', () => {
       authedRequest('/api/conversations/group', ME, { method: 'POST', body: { name: '   ', participantIds: [OTHER] } }),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Gruppenname erforderlich' });
+    expect((await res.json()).code).toBe('GROUP_NAME_REQUIRED');
   });
 
   it('400 when participantIds is present but not an array (malformed must not degrade)', async () => {
@@ -444,7 +444,7 @@ describe('POST /api/conversations/group', () => {
       authedRequest('/api/conversations/group', ME, { method: 'POST', body: { name: 'G', participantIds: 'nope' } }),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'participantIds muss ein Array sein' });
+    expect((await res.json()).code).toBe('GROUP_INVALID_REQUEST');
     expect(prismaMock.conversation.create).not.toHaveBeenCalled();
   });
 
@@ -594,7 +594,7 @@ describe('POST /api/conversations/group', () => {
     );
     expect(res.status).toBe(500);
     const json = await res.json();
-    expect(json).toEqual({ error: 'Gruppe konnte nicht erstellt werden' });
+    expect(json).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
     expect(JSON.stringify(json)).not.toContain('insert failed');
   });
 });
@@ -612,14 +612,14 @@ describe('GET /api/conversations/[id]/media', () => {
   it('401 when unauthenticated', async () => {
     const res = await getMedia(makeRequest('/api/conversations/c1/media'), params({ id: 'c1' }));
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('403 when the caller is not a participant', async () => {
     prismaMock.conversationParticipant.findUnique.mockResolvedValue(null);
     const res = await getMedia(authedRequest('/api/conversations/c1/media', ME), params({ id: 'c1' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect((await res.json()).code).toBe('CONV_FORBIDDEN');
   });
 
   it('200 archive read for an ex-member (leftAt set) — read-only archive stays available (Spec §6)', async () => {
@@ -698,7 +698,7 @@ describe('GET /api/conversations/[id]/media', () => {
     const res = await getMedia(authedRequest('/api/conversations/c1/media', ME), params({ id: 'c1' }));
     expect(res.status).toBe(500);
     const json = await res.json();
-    expect(json).toEqual({ error: 'Medien konnten nicht geladen werden' });
+    expect(json).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
     expect(JSON.stringify(json)).not.toContain('media boom');
   });
 });
@@ -834,7 +834,7 @@ describe('DELETE /api/conversations/[id]/members/[uid]', () => {
     prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'DIRECT' });
     const res = await removeMember(reqDel(), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Gruppe nicht gefunden' });
+    expect((await res.json()).code).toBe('GROUP_NOT_FOUND');
   });
 
   it('403 when requester is below MODERATOR (plain MEMBER)', async () => {
@@ -842,7 +842,7 @@ describe('DELETE /api/conversations/[id]/members/[uid]', () => {
     prismaMock.conversationParticipant.findUnique.mockResolvedValue({ role: 'MEMBER', leftAt: null });
     const res = await removeMember(reqDel(), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für diese Aktion' });
+    expect((await res.json()).code).toBe('GROUP_FORBIDDEN');
   });
 
   it('400 when an admin targets themselves (use /leave)', async () => {
@@ -853,7 +853,7 @@ describe('DELETE /api/conversations/[id]/members/[uid]', () => {
       params({ id: 'g1', uid: ME }),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Verwende /leave um die Gruppe zu verlassen' });
+    expect((await res.json()).code).toBe('GROUP_USE_LEAVE');
   });
 
   it('404 when target is not a member', async () => {
@@ -864,7 +864,7 @@ describe('DELETE /api/conversations/[id]/members/[uid]', () => {
       .mockResolvedValueOnce(null);
     const res = await removeMember(reqDel(), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Nutzer ist kein Mitglied' });
+    expect((await res.json()).code).toBe('GROUP_TARGET_NOT_MEMBER');
   });
 
   it('removes member: sets leftAt, system msg, emits member-removed + group:updated', async () => {
@@ -923,7 +923,7 @@ describe('DELETE /api/conversations/[id]/members/[uid]', () => {
     prismaMock.conversationParticipant.update.mockRejectedValue(new Error('boom'));
     const res = await removeMember(reqDel(), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Mitglied konnte nicht entfernt werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -951,14 +951,14 @@ describe('PATCH /api/conversations/[id]/members/[uid] (role)', () => {
   it('400 when role is not in the whitelist', async () => {
     const res = await changeRole(reqPatch('SUPERUSER'), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Rolle muss ADMIN, MODERATOR oder MEMBER sein' });
+    expect((await res.json()).code).toBe('GROUP_INVALID_ROLE');
   });
 
   it('403 when requester is not ADMIN (Moderator darf KEINE Rollen ändern)', async () => {
     prismaMock.conversationParticipant.findUnique.mockResolvedValue({ role: 'MODERATOR', leftAt: null });
     const res = await changeRole(reqPatch('ADMIN'), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für diese Aktion' });
+    expect((await res.json()).code).toBe('GROUP_FORBIDDEN');
   });
 
   it('404 when target is not a member', async () => {
@@ -967,7 +967,7 @@ describe('PATCH /api/conversations/[id]/members/[uid] (role)', () => {
       .mockResolvedValueOnce(null);
     const res = await changeRole(reqPatch('ADMIN'), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Nutzer ist kein Mitglied' });
+    expect((await res.json()).code).toBe('GROUP_TARGET_NOT_MEMBER');
   });
 
   it('400 when demoting the LAST admin (Nicht-Gründer) — Letzter-Admin-Schutz', async () => {
@@ -981,7 +981,7 @@ describe('PATCH /api/conversations/[id]/members/[uid] (role)', () => {
 
     const res = await changeRole(reqPatch('MEMBER'), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Mindestens ein Admin erforderlich' });
+    expect((await res.json()).code).toBe('GROUP_LAST_ADMIN');
     expect(prismaMock.conversationParticipant.update).not.toHaveBeenCalled();
   });
 
@@ -1029,7 +1029,7 @@ describe('PATCH /api/conversations/[id]/members/[uid] (role)', () => {
     prismaMock.conversationParticipant.update.mockRejectedValue(new Error('boom'));
     const res = await changeRole(reqPatch('ADMIN'), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Rolle konnte nicht geändert werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -1057,7 +1057,7 @@ describe('POST /api/conversations/[id]/leave', () => {
     prismaMock.conversation.findUnique.mockResolvedValue({ id: 'g1', type: 'DIRECT' });
     const res = await leaveGroup(reqLeave(), params({ id: 'g1' }));
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Gruppe nicht gefunden' });
+    expect((await res.json()).code).toBe('GROUP_NOT_FOUND');
   });
 
   it('400 when caller is not a member (or already left)', async () => {
@@ -1065,7 +1065,7 @@ describe('POST /api/conversations/[id]/leave', () => {
     prismaMock.conversationParticipant.findUnique.mockResolvedValue(null);
     const res = await leaveGroup(reqLeave(), params({ id: 'g1' }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Du bist kein Mitglied dieser Gruppe' });
+    expect((await res.json()).code).toBe('GROUP_NOT_MEMBER');
   });
 
   it('MEMBER leaves: no admin promotion, emits member-left', async () => {
@@ -1101,7 +1101,7 @@ describe('POST /api/conversations/[id]/leave', () => {
       .mockResolvedValueOnce(0); // kein weiterer Admin
     const res = await leaveGroup(reqLeave(), params({ id: 'g1' }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Bestimme zuerst einen anderen Admin, bevor du die Gruppe verlässt.' });
+    expect((await res.json()).code).toBe('GROUP_ASSIGN_ADMIN_FIRST');
     expect(prismaMock.conversationParticipant.update).not.toHaveBeenCalled();
     expect(prismaMock.conversation.delete).not.toHaveBeenCalled();
   });
@@ -1159,7 +1159,7 @@ describe('POST /api/conversations/[id]/leave', () => {
     prismaMock.conversationParticipant.update.mockRejectedValue(new Error('boom'));
     const res = await leaveGroup(reqLeave(), params({ id: 'g1' }));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Gruppe konnte nicht verlassen werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -1198,7 +1198,7 @@ describe('Gruppen-Rollen: Rang-Guard, Moderator, Löschen', () => {
       .mockResolvedValueOnce({ id: 'pt', role: 'MODERATOR', leftAt: null });
     const res = await removeMember(reqDel(), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für dieses Mitglied' });
+    expect((await res.json()).code).toBe('GROUP_INSUFFICIENT_RANK');
   });
 
   it('PATCH: ADMIN befördert MEMBER zu MODERATOR (System-Msg + Event)', async () => {
@@ -1224,7 +1224,7 @@ describe('Gruppen-Rollen: Rang-Guard, Moderator, Löschen', () => {
     prismaMock.conversationParticipant.count.mockResolvedValue(1);
     const res = await changeRole(reqPatch('MEMBER'), params({ id: 'g1', uid: 'u2' }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Mindestens ein Admin erforderlich' });
+    expect((await res.json()).code).toBe('GROUP_LAST_ADMIN');
   });
 
   // DELETE-Group-Tests entfernt (Lebenszyklus 03.07.): die Route existiert nicht
@@ -1249,7 +1249,7 @@ describe('Gründer-Schutz (Conversation.createdBy)', () => {
       params({ id: 'g1', uid: 'u2' }),
     );
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Der Gründer bleibt Admin' });
+    expect((await res.json()).code).toBe('GROUP_FOUNDER_STAYS_ADMIN');
   });
 
   it('LEAVE: Gründer als EINZIGER Admin → blockiert (400, nicht als verlassen markiert)', async () => {
@@ -1260,7 +1260,7 @@ describe('Gründer-Schutz (Conversation.createdBy)', () => {
       .mockResolvedValueOnce(0); // kein weiterer Admin
     const res = await leaveGroup(authedRequest('/api/conversations/g1/leave', ME, { method: 'POST' }), params({ id: 'g1' }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Bestimme zuerst einen anderen Admin, bevor du die Gruppe verlässt.' });
+    expect((await res.json()).code).toBe('GROUP_ASSIGN_ADMIN_FIRST');
     expect(prismaMock.conversationParticipant.update).not.toHaveBeenCalled();
   });
 
@@ -1343,7 +1343,7 @@ describe('POST /api/conversations/[id]/messages (membership enforcement)', () =>
     prismaMock.conversationParticipant.findUnique.mockResolvedValue({ id: 'p1', leftAt: new Date() });
     const res = await sendMessage(reqSend(), params({ id: 'g1' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Du bist kein Mitglied dieser Gruppe' });
+    expect((await res.json()).code).toBe('GROUP_NOT_MEMBER');
     // Enforced VOR jeder Verarbeitung: no message is ever created.
     expect(prismaMock.message.create).not.toHaveBeenCalled();
   });
@@ -1352,7 +1352,7 @@ describe('POST /api/conversations/[id]/messages (membership enforcement)', () =>
     prismaMock.conversationParticipant.findUnique.mockResolvedValue(null);
     const res = await sendMessage(reqSend(), params({ id: 'g1' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Du bist kein Mitglied dieser Gruppe' });
+    expect((await res.json()).code).toBe('GROUP_NOT_MEMBER');
     expect(prismaMock.message.create).not.toHaveBeenCalled();
   });
 
@@ -1362,7 +1362,7 @@ describe('POST /api/conversations/[id]/messages (membership enforcement)', () =>
       params({ id: 'g1' }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 });
 
@@ -1387,7 +1387,7 @@ describe('POST /api/conversations/[id]/hide', () => {
       params({ id: 'g1' }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.conversationParticipant.update).not.toHaveBeenCalled();
   });
 
@@ -1395,7 +1395,7 @@ describe('POST /api/conversations/[id]/hide', () => {
     prismaMock.conversationParticipant.findUnique.mockResolvedValue(null);
     const res = await hideConversation(reqHide(), params({ id: 'g1' }));
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Konversation nicht gefunden' });
+    expect((await res.json()).code).toBe('CONV_NOT_FOUND');
     expect(prismaMock.conversationParticipant.update).not.toHaveBeenCalled();
   });
 
@@ -1403,7 +1403,7 @@ describe('POST /api/conversations/[id]/hide', () => {
     prismaMock.conversationParticipant.findUnique.mockResolvedValue({ id: 'p1', leftAt: null });
     const res = await hideConversation(reqHide(), params({ id: 'g1' }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Verlasse die Gruppe zuerst' });
+    expect((await res.json()).code).toBe('GROUP_LEAVE_FIRST');
     expect(prismaMock.conversationParticipant.update).not.toHaveBeenCalled();
   });
 
@@ -1465,7 +1465,7 @@ describe('POST /api/conversations/[id]/hide', () => {
     const res = await hideConversation(reqHide(), params({ id: 'g1' }));
     expect(res.status).toBe(500);
     const json = await res.json();
-    expect(json).toEqual({ error: 'Konversation konnte nicht ausgeblendet werden' });
+    expect(json).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
     expect(JSON.stringify(json)).not.toContain('boom');
   });
 });

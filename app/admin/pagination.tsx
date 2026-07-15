@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { DEFAULT_LOCALE, type Locale } from '@/lib/i18n/locale';
+import { tUi } from '@/lib/i18n/ui';
 
 // Ellipsis-Fenster: immer erste + letzte Seite, plus ±span um die aktuelle,
 // Lücken werden zu „…" zusammengefasst. Skaliert auf beliebig viele Seiten.
@@ -27,10 +29,12 @@ export function Pagination({
   page,
   totalPages,
   makeHref,
+  locale = DEFAULT_LOCALE,
 }: {
   page: number;
   totalPages: number;
   makeHref: (p: number) => string;
+  locale?: Locale;
 }) {
   if (totalPages <= 1) return null;
   const items = pageWindow(page, totalPages);
@@ -38,11 +42,11 @@ export function Pagination({
   return (
     <nav className="flex items-center justify-between gap-4 mt-4 flex-wrap">
       <p className="text-xs text-neutral-500">
-        Seite <span className="text-neutral-300">{page}</span> von {totalPages}
+        {tUi(locale, 'admin.pagination.page_of', { page, total: totalPages })}
       </p>
       <div className="flex items-center gap-1.5">
         {page > 1 ? (
-          <Link href={makeHref(page - 1)} className={`${BTN} ${IDLE}`} aria-label="Vorherige Seite">‹</Link>
+          <Link href={makeHref(page - 1)} className={`${BTN} ${IDLE}`} aria-label={tUi(locale, 'admin.pagination.prev')}>‹</Link>
         ) : (
           <span className={`${BTN} ${OFF}`} aria-hidden="true">‹</span>
         )}
@@ -58,7 +62,7 @@ export function Pagination({
         )}
 
         {page < totalPages ? (
-          <Link href={makeHref(page + 1)} className={`${BTN} ${IDLE}`} aria-label="Nächste Seite">›</Link>
+          <Link href={makeHref(page + 1)} className={`${BTN} ${IDLE}`} aria-label={tUi(locale, 'admin.pagination.next')}>›</Link>
         ) : (
           <span className={`${BTN} ${OFF}`} aria-hidden="true">›</span>
         )}

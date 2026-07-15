@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // POST /api/invites/[id]/accept — der Eingeladene tritt bei (Spec §2).
 // Die Mitgliedschaft (ConversationParticipant) entsteht AUSSCHLIESSLICH hier —
@@ -11,17 +12,17 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: inviteId } = await params;
 
     const invite = await prisma.groupInvite.findUnique({ where: { id: inviteId } });
 
     // Nur der Eingeladene sieht/nutzt seine Einladung (sonst 404, nicht ausplaudern).
     if (!invite || invite.invitedUserId !== auth.userId) {
-      return NextResponse.json({ error: 'Einladung nicht gefunden' }, { status: 404 });
+      return apiError(request, 'INVITE_NOT_FOUND', 404);
     }
     if (invite.status !== 'PENDING') {
-      return NextResponse.json({ error: 'Einladung ist nicht mehr offen' }, { status: 409 });
+      return apiError(request, 'INVITE_NOT_OPEN', 409);
     }
 
     const conversationId = invite.conversationId;
@@ -61,7 +62,7 @@ export async function POST(
 
     // Verlierer des Races: kein Participant, keine System-Message, kein 500.
     if (!won) {
-      return NextResponse.json({ error: 'Einladung ist nicht mehr offen' }, { status: 409 });
+      return apiError(request, 'INVITE_NOT_OPEN', 409);
     }
 
     // System-Message „{Name} ist beigetreten".
@@ -98,8 +99,8 @@ export async function POST(
     return NextResponse.json({ data: { conversationId } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Einladung konnte nicht angenommen werden');
+    return handleRouteError(request, err, 'Einladung konnte nicht angenommen werden');
   }
 }

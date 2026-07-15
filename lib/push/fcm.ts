@@ -6,7 +6,10 @@ import { prisma } from '@/lib/prisma';
 
 interface FCMPayload {
   title: string;
-  body: string;
+  // Optional analog zu PushPayload (apns.ts): der Message-Push-Body wird pro
+  // Empfänger lokalisiert und ist beim Aufruf immer gesetzt; nur der TYP ist
+  // optional, damit PushPayload strukturell zuweisbar bleibt.
+  body?: string;
   conversationId: string;
   messageId?: string;
   senderId?: string;

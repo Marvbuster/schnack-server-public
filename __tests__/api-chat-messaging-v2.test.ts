@@ -176,7 +176,7 @@ describe('PATCH .../messages/[messageId] (edit)', () => {
     prismaMock.message.findUnique.mockResolvedValue(null);
     const res = await editMessage(editReq(RECIPIENTS), editParams());
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Nachricht nicht gefunden' });
+    expect((await res.json()).code).toBe('MSG_NOT_FOUND');
   });
 
   it('404 (IDOR) when the message belongs to ANOTHER conversation', async () => {
@@ -185,7 +185,7 @@ describe('PATCH .../messages/[messageId] (edit)', () => {
     );
     const res = await editMessage(editReq(RECIPIENTS), editParams());
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Nachricht nicht gefunden' });
+    expect((await res.json()).code).toBe('MSG_NOT_FOUND');
     expect(prismaMock.messageRecipient.updateMany).not.toHaveBeenCalled();
   });
 
@@ -193,7 +193,7 @@ describe('PATCH .../messages/[messageId] (edit)', () => {
     prismaMock.message.findUnique.mockResolvedValue(ownFreshTextMessage({ senderId: OTHER }));
     const res = await editMessage(editReq(RECIPIENTS), editParams());
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Nur der Absender kann Nachrichten bearbeiten' });
+    expect((await res.json()).code).toBe('MSG_EDIT_FORBIDDEN');
   });
 
   it('403 when the 10-minute window has elapsed (>= 600000 ms, Server-Uhr)', async () => {
@@ -204,7 +204,7 @@ describe('PATCH .../messages/[messageId] (edit)', () => {
     );
     const res = await editMessage(editReq(RECIPIENTS), editParams());
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Bearbeitungszeitraum abgelaufen' });
+    expect((await res.json()).code).toBe('MSG_EDIT_WINDOW_EXPIRED');
     expect(prismaMock.message.update).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
@@ -230,7 +230,7 @@ describe('PATCH .../messages/[messageId] (edit)', () => {
     prismaMock.message.findUnique.mockResolvedValue(ownFreshTextMessage(overrides));
     const res = await editMessage(editReq(RECIPIENTS), editParams());
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Nachricht kann nicht bearbeitet werden' });
+    expect((await res.json()).code).toBe('MSG_NOT_EDITABLE');
   });
 
   it.each([[{}], [{ recipients: [] }], [{ recipients: 'nope' }]])(
@@ -239,7 +239,7 @@ describe('PATCH .../messages/[messageId] (edit)', () => {
       prismaMock.message.findUnique.mockResolvedValue(ownFreshTextMessage());
       const res = await editMessage(editReq(body), editParams());
       expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ error: 'recipients Array erforderlich' });
+      expect((await res.json()).code).toBe('MSG_INVALID_REQUEST');
     },
   );
 
@@ -250,9 +250,7 @@ describe('PATCH .../messages/[messageId] (edit)', () => {
       editParams(),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({
-      error: 'recipients[]: userId und content müssen Strings sein',
-    });
+    expect((await res.json()).code).toBe('MSG_INVALID_REQUEST');
     expect(prismaMock.messageRecipient.updateMany).not.toHaveBeenCalled();
   });
 
@@ -361,7 +359,7 @@ describe('PATCH .../messages/[messageId] (edit)', () => {
     prismaMock.messageRecipient.updateMany.mockRejectedValue(new Error('boom'));
     const res = await editMessage(editReq(RECIPIENTS), editParams());
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Nachricht konnte nicht bearbeitet werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -386,14 +384,14 @@ describe('DELETE .../messages/[messageId]', () => {
     );
     const res = await deleteMessage(delReq(), editParams());
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Nachricht nicht gefunden' });
+    expect((await res.json()).code).toBe('MSG_NOT_FOUND');
   });
 
   it('403 when the caller is not the sender', async () => {
     prismaMock.message.findUnique.mockResolvedValue(ownFreshTextMessage({ senderId: OTHER }));
     const res = await deleteMessage(delReq(), editParams());
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Nur der Absender kann Nachrichten löschen' });
+    expect((await res.json()).code).toBe('MSG_DELETE_FORBIDDEN');
   });
 
   it('soft-deletes (isDeleted+deletedAt+content null), drops recipient/reaction/media rows, emits message:deleted an ALLE Aktiven INKL. Actor', async () => {
@@ -479,7 +477,7 @@ describe('POST .../reactions', () => {
     prismaMock.conversationParticipant.findUnique.mockResolvedValue(null);
     const res = await addReaction(react('👍'), editParams());
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect((await res.json()).code).toBe('CONV_FORBIDDEN');
   });
 
   it('403 "Kein Zugriff" for an ex-member (leftAt set) — Archiv darf nicht reagieren', async () => {
@@ -496,7 +494,7 @@ describe('POST .../reactions', () => {
     });
     const res = await addReaction(react('👍'), editParams());
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Nachricht nicht gefunden' });
+    expect((await res.json()).code).toBe('MSG_NOT_FOUND');
   });
 
   it.each([
@@ -507,7 +505,7 @@ describe('POST .../reactions', () => {
     prismaMock.message.findUnique.mockResolvedValue({ conversationId: CONV, ...msg });
     const res = await addReaction(react('👍'), editParams());
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Auf diese Nachricht kann nicht reagiert werden' });
+    expect((await res.json()).code).toBe('MSG_NOT_REACTABLE');
   });
 
   it.each(['a', '1', '👍👍', 'ok 👍', '', undefined])(
@@ -516,7 +514,7 @@ describe('POST .../reactions', () => {
       primeHappyPath();
       const res = await addReaction(react(emoji), editParams());
       expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ error: 'emoji muss ein einzelnes Emoji sein' });
+      expect((await res.json()).code).toBe('MSG_INVALID_EMOJI');
       expect(prismaMock.messageReaction.upsert).not.toHaveBeenCalled();
     },
   );
@@ -740,7 +738,7 @@ describe('POST .../hide (DIRECT)', () => {
     prismaMock.conversation.findUnique.mockResolvedValue({ type: 'GROUP' });
     const res = await hideConversation(reqHide(), params({ id: CONV }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Verlasse die Gruppe zuerst' });
+    expect((await res.json()).code).toBe('GROUP_LEAVE_FIRST');
     expect(prismaMock.conversationParticipant.update).not.toHaveBeenCalled();
   });
 });

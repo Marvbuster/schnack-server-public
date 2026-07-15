@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 function requireAdmin(request: NextRequest) {
   const secret = request.headers.get('x-admin-secret');
@@ -67,8 +68,8 @@ export async function DELETE(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Forbidden') {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      return apiError(request, 'ADMIN_FORBIDDEN', 403);
     }
-    return handleRouteError(err, 'Cleanup fehlgeschlagen');
+    return handleRouteError(request, err, 'Cleanup fehlgeschlagen');
   }
 }

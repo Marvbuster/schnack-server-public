@@ -3,16 +3,14 @@ import { prisma } from '@/lib/prisma';
 import { comparePassword, normalizeEmail } from '@/lib/auth';
 import { generateAdminToken, setAdminCookie } from '@/lib/admin-auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 export async function POST(request: NextRequest) {
   try {
     const { email: rawEmail, password } = await request.json();
 
     if (!rawEmail || !password) {
-      return NextResponse.json(
-        { error: 'E-Mail und Passwort sind erforderlich' },
-        { status: 400 },
-      );
+      return apiError(request, 'ADMIN_LOGIN_MISSING_FIELDS', 400);
     }
 
     const email = normalizeEmail(rawEmail);
@@ -30,18 +28,12 @@ export async function POST(request: NextRequest) {
     });
 
     if (!user || !user.isActive || user.role !== 'ADMIN') {
-      return NextResponse.json(
-        { error: 'Ungültige Anmeldedaten' },
-        { status: 401 },
-      );
+      return apiError(request, 'ADMIN_INVALID_CREDENTIALS', 401);
     }
 
     const valid = await comparePassword(password, user.password);
     if (!valid) {
-      return NextResponse.json(
-        { error: 'Ungültige Anmeldedaten' },
-        { status: 401 },
-      );
+      return apiError(request, 'ADMIN_INVALID_CREDENTIALS', 401);
     }
 
     const token = generateAdminToken(user.id, user.email);
@@ -51,6 +43,6 @@ export async function POST(request: NextRequest) {
 
     return setAdminCookie(response, token);
   } catch (err) {
-    return handleRouteError(err, 'Anmeldung fehlgeschlagen');
+    return handleRouteError(request, err, 'Anmeldung fehlgeschlagen');
   }
 }

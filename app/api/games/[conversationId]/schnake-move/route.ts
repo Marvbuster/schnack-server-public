@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 import { replayRun, type SchnakeBoardData } from '@/lib/game/schnake';
 
 type Color = 'black' | 'white';
@@ -35,8 +36,8 @@ function buildPayload(
 // Async Score-Duell, server-autoritativ: submitRun (Move-Log-Replay) + resign.
 export async function POST(request: NextRequest, { params }: { params: Promise<{ conversationId: string }> }) {
   try {
-    const auth = getAuthFromRequest(request);
-    if (!auth) return NextResponse.json({ error: 'Nicht autorisiert' }, { status: 401 });
+    const auth = await getAuthFromRequest(request);
+    if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
     const { conversationId } = await params;
     const body = await request.json();
@@ -45,12 +46,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const session = await prisma.gameSession.findFirst({
       where: { conversationId, status: 'ACTIVE', gameType: 'schnake' },
     });
-    if (!session) return NextResponse.json({ error: 'Kein aktives Schnake-Spiel' }, { status: 404 });
+    if (!session) return apiError(request, 'GAME_NOT_ACTIVE', 404);
 
     let myColor: Color;
     if (auth.userId === session.playerBlack) myColor = 'black';
     else if (auth.userId === session.playerWhite) myColor = 'white';
-    else return NextResponse.json({ error: 'Kein Spielteilnehmer' }, { status: 403 });
+    else return apiError(request, 'GAME_NOT_PARTICIPANT', 403);
 
     const board = JSON.parse(session.board) as SchnakeBoardData;
 
@@ -58,7 +59,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (action === 'resign') {
       // Nach eigenem Submit ist Aufgeben sinnlos (§6.3).
       if (board.scores[myColor] !== null) {
-        return NextResponse.json({ error: 'Run bereits eingetragen' }, { status: 400 });
+        return apiError(request, 'GAME_RUN_ALREADY_SUBMITTED', 400);
       }
       const winner = opponentColor(myColor);
       const updated = await prisma.gameSession.update({
@@ -81,13 +82,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (action === 'submitRun') {
       // 1. Genau EIN Run pro Spieler.
       if (board.scores[myColor] !== null) {
-        return NextResponse.json({ error: 'Run bereits eingetragen' }, { status: 400 });
+        return apiError(request, 'GAME_RUN_ALREADY_SUBMITTED', 400);
       }
 
       // 2. + 3. Statische Validierung + deterministisches Replay (§4.4).
       const result = replayRun(board.seed, body.moves, body.end);
       if (!result.ok) {
-        return NextResponse.json({ error: 'Ungültiges Move-Log' }, { status: 400 });
+        return apiError(request, 'GAME_INVALID_MOVE_LOG', 400);
       }
 
       // 4. Konsistenz-Check: clientScore dient nur der Diagnose; Server gewinnt.
@@ -155,8 +156,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ data: { ...updated, board, gameType: 'schnake' } });
     }
 
-    return NextResponse.json({ error: 'Unbekannte Aktion' }, { status: 400 });
+    return apiError(request, 'GAME_UNKNOWN_ACTION', 400);
   } catch (err) {
-    return handleRouteError(err, 'Schnake-Zug fehlgeschlagen');
+    return handleRouteError(request, err, 'Schnake-Zug fehlgeschlagen');
   }
 }

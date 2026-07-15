@@ -23,6 +23,19 @@ const nextConfig: NextConfig = {
   // blockt Next 16 deren Zugriff auf Dev-Ressourcen (/_next/webpack-hmr etc.).
   // Wirkt nur im Dev-Modus, im Prod-Build ignoriert.
   allowedDevOrigins: ["localhost"],
+  // Landingpage-i18n (specs/i18n.md §4.3, E4): reale Routen liegen unter /[lang]
+  // (/de, /en, /fr). Die Bestands-URLs / und /server werden OHNE Redirect auf die
+  // DE-Fassung ge-rewrited (URL bleibt sichtbar unverändert → kein SEO-/Link-Bruch).
+  async rewrites() {
+    return [
+      { source: "/", destination: "/de" },
+      { source: "/server", destination: "/de/server" },
+      // Rechtstexte: DE bleibt auf den Bestands-URLs (ohne Redirect), en/fr unter /<lang>.
+      { source: "/impressum", destination: "/de/impressum" },
+      { source: "/datenschutz", destination: "/de/datenschutz" },
+      { source: "/nutzungsbedingungen", destination: "/de/nutzungsbedingungen" },
+    ];
+  },
   async headers() {
     return [
       {

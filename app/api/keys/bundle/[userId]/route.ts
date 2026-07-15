@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // Fetch PreKeyBundle eines Users (reiner Profil-/Key-Lookup).
 //
@@ -14,7 +15,7 @@ export async function GET(
   { params }: { params: Promise<{ userId: string }> },
 ) {
   try {
-    requireAuth(request);
+    await requireAuth(request);
     const { userId } = await params;
 
     const bundle = await prisma.preKeyBundle.findUnique({
@@ -22,10 +23,7 @@ export async function GET(
     });
 
     if (!bundle) {
-      return NextResponse.json(
-        { error: 'Kein Key-Bundle für diesen Nutzer vorhanden' },
-        { status: 404 },
-      );
+      return apiError(request, 'KEYS_BUNDLE_NOT_FOUND', 404);
     }
 
     return NextResponse.json({
@@ -40,8 +38,8 @@ export async function GET(
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Key-Bundle-Abruf fehlgeschlagen');
+    return handleRouteError(request, err, 'Key-Bundle-Abruf fehlgeschlagen');
   }
 }

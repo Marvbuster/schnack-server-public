@@ -95,7 +95,7 @@ describe('GET /api/media/[id]', () => {
   it('401 when no Authorization header (requireAuth throws Unauthorized)', async () => {
     const res = await GET(makeRequest(`/api/media/${MEDIA_ID}`), ctx());
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(await res.json()).toEqual({ error: 'Nicht autorisiert', code: 'AUTH_UNAUTHORIZED' });
     // Short-circuit: nothing was looked up, nothing signed.
     expect(prismaMock.message.findFirst).not.toHaveBeenCalled();
     expect(getSignedDownloadUrl).not.toHaveBeenCalled();
@@ -109,7 +109,7 @@ describe('GET /api/media/[id]', () => {
       ctx(),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(await res.json()).toEqual({ error: 'Nicht autorisiert', code: 'AUTH_UNAUTHORIZED' });
     expect(getSignedDownloadUrl).not.toHaveBeenCalled();
   });
 
@@ -122,7 +122,7 @@ describe('GET /api/media/[id]', () => {
     const res = await GET(authedRequest(`/api/media/${MEDIA_ID}`, USER_ID), ctx());
 
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Medium nicht gefunden' });
+    expect(await res.json()).toEqual({ error: 'Medium nicht gefunden', code: 'MEDIA_NOT_FOUND' });
     // SECURITY: access check is never reached, and crucially no URL is signed.
     expect(prismaMock.conversationParticipant.findUnique).not.toHaveBeenCalled();
     expect(getSignedDownloadUrl).not.toHaveBeenCalled();
@@ -154,7 +154,7 @@ describe('GET /api/media/[id]', () => {
     const res = await GET(authedRequest(`/api/media/${MEDIA_ID}`, USER_ID), ctx());
 
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect(await res.json()).toEqual({ error: 'Kein Zugriff', code: 'MEDIA_ACCESS_DENIED' });
     // SECURITY: signing happens strictly after the membership check.
     expect(getSignedDownloadUrl).not.toHaveBeenCalled();
   });
@@ -198,7 +198,7 @@ describe('GET /api/media/[id]', () => {
     const res = await GET(authedRequest(`/api/media/${MEDIA_ID}`, USER_ID), ctx());
 
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect(await res.json()).toEqual({ error: 'Kein Zugriff', code: 'MEDIA_ACCESS_DENIED' });
     // SECURITY: no signed URL leaks for frozen (post-leave) media.
     expect(getSignedDownloadUrl).not.toHaveBeenCalled();
   });
@@ -470,7 +470,7 @@ describe('GET /api/media/[id]', () => {
 
     expect(res.status).toBe(500);
     const body = await res.json();
-    expect(body).toEqual({ error: 'Medien-URL konnte nicht erstellt werden' });
+    expect(body).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
     // The raw error string must not bleed into the response.
     expect(JSON.stringify(body)).not.toContain('secret-host');
   });
@@ -483,7 +483,8 @@ describe('GET /api/media/[id]', () => {
 
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({
-      error: 'Medien-URL konnte nicht erstellt werden',
+      error: 'Ein Fehler ist aufgetreten',
+      code: 'SRV_INTERNAL',
     });
   });
 

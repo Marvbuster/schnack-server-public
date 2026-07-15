@@ -1,0 +1,38 @@
+// call (EN) — satisfies erzwingt Key-Parität mit DE.
+import type { CallMessages } from "../de/call";
+
+export const call = {
+  incoming_audio: "Incoming call",
+  incoming_video: "Incoming video call",
+  calling: "Calling…",
+  ringing: "Ringing…",
+  connecting: "Connecting…",
+  accept: "Accept",
+  decline: "Decline",
+  hangup: "Hang up",
+  cancel: "Cancel",
+  mute: "Mute",
+  unmute: "Unmute",
+  camera_off: "Turn camera off",
+  camera_on: "Turn camera on",
+  start_audio: "Call",
+  start_video: "Start video call",
+  unknown: "Unknown",
+  ended_completed: "Call ended",
+  ended_declined: "Call declined",
+  ended_busy: "Busy",
+  ended_missed: "No answer",
+  ended_missed_incoming: "Missed call",
+  ended_failed: "Connection failed",
+  ended_unauthorized: "Call not possible",
+  ended_unavailable: "Calls are not available on this server",
+  ended_media_denied: "No access to microphone/camera",
+  // Call-Log-Chat-Bubbles (specs/video-calls.md §15.5)
+  log_outgoing: "Outgoing call",
+  log_incoming: "Incoming call",
+  log_missed: "Missed call",
+  log_no_answer: "No answer",
+  log_declined: "Call declined",
+  log_declined_incoming: "Declined call",
+  log_failed: "Call failed",
+} satisfies CallMessages;

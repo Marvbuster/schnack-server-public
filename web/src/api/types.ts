@@ -149,7 +149,9 @@ export type MessageType = "TEXT" | "IMAGE" | "VIDEO";
 
 export interface SendMessageRequest {
   type: MessageType;
-  contentType: "e2e";
+  // "location" = Standort-Nachricht (specs/location-sharing.md §2): type TEXT, Body = E2E-
+  // verschlüsseltes Koordinaten-JSON. Freie String-Spalte, der Server validiert sie nicht.
+  contentType: "e2e" | "location";
   tempId: string;
   recipients: RecipientPayload[];
   // Einzelmedium (Bild/Video): Server legt es als mediaUrl-Row ab (Feldnamen exakt wie Route).

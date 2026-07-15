@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 export async function GET(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const user = await prisma.user.findUnique({
@@ -23,11 +24,11 @@ export async function GET(request: NextRequest) {
     });
 
     if (!user) {
-      return NextResponse.json({ error: 'Nutzer nicht gefunden' }, { status: 404 });
+      return apiError(request, 'AUTH_USER_NOT_FOUND', 404);
     }
 
     return NextResponse.json({ data: user });
   } catch (err) {
-    return handleRouteError(err, 'Nutzer konnte nicht geladen werden');
+    return handleRouteError(request, err, 'Nutzer konnte nicht geladen werden');
   }
 }

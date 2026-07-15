@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // POST: Leave group
 export async function POST(
@@ -9,7 +10,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
 
     const conversation = await prisma.conversation.findUnique({
@@ -17,7 +18,7 @@ export async function POST(
     });
 
     if (!conversation || conversation.type !== 'GROUP') {
-      return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
+      return apiError(request, 'GROUP_NOT_FOUND', 404);
     }
 
     const participant = await prisma.conversationParticipant.findUnique({
@@ -25,7 +26,7 @@ export async function POST(
     });
 
     if (!participant || participant.leftAt) {
-      return NextResponse.json({ error: 'Du bist kein Mitglied dieser Gruppe' }, { status: 400 });
+      return apiError(request, 'GROUP_NOT_MEMBER', 400);
     }
 
     // Lebenszyklus §7 (REVIDIERT 04.07.): Leave löscht NIE — auch das letzte
@@ -43,10 +44,7 @@ export async function POST(
         where: { conversationId, leftAt: null, role: 'ADMIN', userId: { not: auth.userId } },
       });
       if (otherAdmins === 0) {
-        return NextResponse.json(
-          { error: 'Bestimme zuerst einen anderen Admin, bevor du die Gruppe verlässt.' },
-          { status: 400 },
-        );
+        return apiError(request, 'GROUP_ASSIGN_ADMIN_FIRST', 400);
       }
     }
 
@@ -82,8 +80,8 @@ export async function POST(
     return NextResponse.json({ data: { success: true } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Gruppe konnte nicht verlassen werden');
+    return handleRouteError(request, err, 'Gruppe konnte nicht verlassen werden');
   }
 }

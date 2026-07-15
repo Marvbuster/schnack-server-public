@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // POST /api/broadcasts/[id]/read — Detail-Ansicht geöffnet (Spec §2, Client).
 // Idempotent: readAt nur setzen wenn null. 404 ohne Recipient-Eintrag.
@@ -10,7 +11,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: broadcastId } = await params;
 
     const recipient = await prisma.broadcastRecipient.findUnique({
@@ -19,7 +20,7 @@ export async function POST(
     });
 
     if (!recipient) {
-      return NextResponse.json({ error: 'Ankündigung nicht gefunden' }, { status: 404 });
+      return apiError(request, 'ADMIN_BROADCAST_NOT_FOUND', 404);
     }
 
     // Idempotent: bereits gelesen → bestehendes readAt zurückgeben.
@@ -36,8 +37,8 @@ export async function POST(
     return NextResponse.json({ data: { readAt: now } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Ankündigung konnte nicht als gelesen markiert werden');
+    return handleRouteError(request, err, 'Ankündigung konnte nicht als gelesen markiert werden');
   }
 }

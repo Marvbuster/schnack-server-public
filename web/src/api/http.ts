@@ -1,5 +1,6 @@
-// REST-Client: Base-URL, Bearer, X-API-Version, {data}-Unwrap, 401→Refresh+Retry.
+// REST-Client: Base-URL, Bearer, X-API-Version, X-Locale, {data}-Unwrap, 401→Refresh+Retry.
 import { API_URL, WEB_CLIENT_API_VERSION } from "../config";
+import { useLocaleStore } from "../i18n/localeStore";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -35,6 +36,13 @@ export interface RequestOptions {
 function buildHeaders(opts: RequestOptions): Headers {
   const headers = new Headers(opts.headers ?? {});
   headers.set("X-API-Version", WEB_CLIENT_API_VERSION);
+  // Aktive UI-Locale an den Server (i18n.md §3.1) — steuert negotiateLocale() für
+  // lokalisierte Server-Fehlertexte (deprecated `error`-Fallback) und Push-Register-Locale.
+  // Live aus dem Store gelesen (getState) → schlägt bei In-App-Sprachwechsel sofort durch.
+  // Ein explizit gesetzter Header (opts.headers) gewinnt und wird nicht überschrieben.
+  if (!headers.has("X-Locale")) {
+    headers.set("X-Locale", useLocaleStore.getState().locale);
+  }
   // FormData (Multipart-Upload) NICHT als JSON deklarieren — der Browser setzt den
   // Content-Type inkl. boundary selbst. Sonst nur echte Bodies als JSON markieren.
   const isForm = opts.body instanceof FormData;

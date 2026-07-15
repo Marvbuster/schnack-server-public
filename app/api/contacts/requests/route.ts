@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
+import { apiError } from '@/lib/i18n';
 import { handleRouteError } from '@/lib/route-utils';
 import { USER_MINI_SELECT, mapRequestEntry, type UserMini } from '@/lib/contacts';
 
@@ -8,8 +9,8 @@ import { USER_MINI_SELECT, mapRequestEntry, type UserMini } from '@/lib/contacts
 //   incoming = rows where I am the target  (contactId = me, status = PENDING)
 //   outgoing = rows where I am the sender  (userId    = me, status = PENDING)
 export async function GET(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const [incomingRows, outgoingRows] = await Promise.all([
@@ -34,6 +35,6 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ data: { incoming, outgoing } });
   } catch (err) {
-    return handleRouteError(err, 'Anfragen konnten nicht geladen werden');
+    return handleRouteError(request, err, 'Anfragen konnten nicht geladen werden');
   }
 }

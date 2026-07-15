@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { uploadToS3, getSignedDownloadUrl } from '@/lib/upload/s3';
 import { checkGroupRole } from '@/lib/group-permissions';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 import sharp from 'sharp';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -25,7 +26,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
 
     // Gruppe muss existieren und Typ GROUP sein.
@@ -33,28 +34,28 @@ export async function POST(
       where: { id: conversationId },
     });
     if (!conversation || conversation.type !== 'GROUP') {
-      return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
+      return apiError(request, 'GROUP_NOT_FOUND', 404);
     }
 
     // Setzen darf MODERATOR+ (Parität mit PATCH-Info-Edit). Server ist Autorität.
     const perm = await checkGroupRole(conversationId, auth.userId, 'MODERATOR');
     if (!perm.ok) {
-      return NextResponse.json({ error: perm.error }, { status: perm.status });
+      return apiError(request, perm.code, perm.status);
     }
 
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
 
     if (!file) {
-      return NextResponse.json({ error: 'Datei erforderlich' }, { status: 400 });
+      return apiError(request, 'GROUP_AVATAR_FILE_REQUIRED', 400);
     }
 
     if (!file.type.startsWith('image/')) {
-      return NextResponse.json({ error: 'Nur Bilddateien erlaubt' }, { status: 400 });
+      return apiError(request, 'GROUP_AVATAR_INVALID_TYPE', 400);
     }
 
     if (file.size > MAX_SIZE) {
-      return NextResponse.json({ error: 'Datei zu groß (max 10MB)' }, { status: 413 });
+      return apiError(request, 'GROUP_AVATAR_TOO_LARGE', 413);
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
@@ -87,9 +88,9 @@ export async function POST(
     return NextResponse.json({ data: { avatarUrl: key } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Gruppen-Avatar-Upload fehlgeschlagen');
+    return handleRouteError(request, err, 'Gruppen-Avatar-Upload fehlgeschlagen');
   }
 }
 
@@ -108,14 +109,14 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
 
     const participant = await prisma.conversationParticipant.findUnique({
       where: { conversationId_userId: { conversationId, userId: auth.userId } },
     });
     if (!participant || participant.leftAt) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'CONV_FORBIDDEN', 403);
     }
 
     const conversation = await prisma.conversation.findUnique({
@@ -123,15 +124,15 @@ export async function GET(
       select: { avatarUrl: true },
     });
     if (!conversation?.avatarUrl) {
-      return NextResponse.json({ error: 'Kein Avatar vorhanden' }, { status: 404 });
+      return apiError(request, 'GROUP_AVATAR_NOT_FOUND', 404);
     }
 
     const url = await getSignedDownloadUrl(conversation.avatarUrl);
     return NextResponse.json({ data: { url, expiresIn: 3600 } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Gruppen-Avatar konnte nicht geladen werden');
+    return handleRouteError(request, err, 'Gruppen-Avatar konnte nicht geladen werden');
   }
 }

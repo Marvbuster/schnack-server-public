@@ -683,7 +683,7 @@ describe('Auth — Mutation: getAuthFromRequest optional chaining on thrown erro
     });
   }
 
-  it('returns null (does NOT throw) when verify throws null — kills `err?.name`/`err?.message` -> non-optional', () => {
+  it('returns null (does NOT throw) when verify throws null — kills `err?.name`/`err?.message` -> non-optional', async () => {
     vi.spyOn(jwt, 'verify').mockImplementation(() => {
       throw null;
     });
@@ -694,9 +694,11 @@ describe('Auth — Mutation: getAuthFromRequest optional chaining on thrown erro
     // mutant throws at l.58; the `err.message` mutant throws at l.61. Either way
     // an unhandled TypeError would propagate out of getAuthFromRequest.
     let result: unknown;
-    expect(() => {
-      result = getAuthFromRequest(bearerReq('/api/null-throw'));
-    }).not.toThrow();
+    await expect(
+      (async () => {
+        result = await getAuthFromRequest(bearerReq('/api/null-throw'));
+      })(),
+    ).resolves.not.toThrow();
     expect(result).toBeNull();
 
     // The invalid branch ran with the interpolated path and an (undefined) error meta.
@@ -708,16 +710,18 @@ describe('Auth — Mutation: getAuthFromRequest optional chaining on thrown erro
     expect((meta as { error?: unknown }).error).toBeUndefined();
   });
 
-  it('returns null (does NOT throw) when verify throws undefined — second nullish witness', () => {
+  it('returns null (does NOT throw) when verify throws undefined — second nullish witness', async () => {
     vi.spyOn(jwt, 'verify').mockImplementation(() => {
       throw undefined;
     });
     vi.spyOn(logger, 'auth').mockImplementation(() => {});
 
     let result: unknown;
-    expect(() => {
-      result = getAuthFromRequest(bearerReq('/api/undef-throw'));
-    }).not.toThrow();
+    await expect(
+      (async () => {
+        result = await getAuthFromRequest(bearerReq('/api/undef-throw'));
+      })(),
+    ).resolves.not.toThrow();
     expect(result).toBeNull();
   });
 });

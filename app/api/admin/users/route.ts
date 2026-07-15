@@ -4,6 +4,7 @@ import { hashPassword, validateEmail, validatePassword, normalizeEmail } from '@
 import { requireAdminApi, adminUnauthorizedResponse } from '@/lib/admin-auth';
 import { cleanupStaleOnlineStatus } from '@/lib/presence';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 const PAGE_SIZE = 20;
 
@@ -67,9 +68,9 @@ export async function GET(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'AdminUnauthorized') {
-      return adminUnauthorizedResponse();
+      return adminUnauthorizedResponse(request);
     }
-    return handleRouteError(err, 'Fehler beim Laden der Benutzer');
+    return handleRouteError(request, err, 'Fehler beim Laden der Benutzer');
   }
 }
 
@@ -80,26 +81,28 @@ export async function POST(request: NextRequest) {
     const { email: rawEmail, password, name } = await request.json();
 
     if (!rawEmail || !password || !name) {
-      return NextResponse.json(
-        { error: 'Name, E-Mail und Passwort sind erforderlich' },
-        { status: 400 },
-      );
+      return apiError(request, 'ADMIN_USER_MISSING_FIELDS', 400);
     }
 
     const email = normalizeEmail(rawEmail);
 
     if (!validateEmail(email)) {
-      return NextResponse.json({ error: 'Ungültige E-Mail-Adresse' }, { status: 400 });
+      return apiError(request, 'ADMIN_USER_INVALID_EMAIL', 400);
     }
 
     const passwordError = validatePassword(password);
     if (passwordError) {
-      return NextResponse.json({ error: passwordError }, { status: 400 });
+      // Der konkrete validatePassword-Wortlaut (Auth-/Account-Domäne) bleibt als
+      // deprecated `error`-Fallback; der Contract-Code ist ADMIN_PASSWORD_INVALID.
+      return NextResponse.json(
+        { error: passwordError, code: 'ADMIN_PASSWORD_INVALID' },
+        { status: 400 },
+      );
     }
 
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
-      return NextResponse.json({ error: 'E-Mail bereits vergeben' }, { status: 409 });
+      return apiError(request, 'ADMIN_USER_EMAIL_TAKEN', 409);
     }
 
     const hashedPassword = await hashPassword(password);
@@ -117,8 +120,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: user }, { status: 201 });
   } catch (err) {
     if (err instanceof Error && err.message === 'AdminUnauthorized') {
-      return adminUnauthorizedResponse();
+      return adminUnauthorizedResponse(request);
     }
-    return handleRouteError(err, 'Benutzer konnte nicht erstellt werden');
+    return handleRouteError(request, err, 'Benutzer konnte nicht erstellt werden');
   }
 }

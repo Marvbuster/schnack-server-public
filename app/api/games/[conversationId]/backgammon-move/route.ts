@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 import {
   rollDice, opponent, getAllValidMoves, applyMove, isGameOver,
   proposeDouble, acceptDouble, declineDouble,
@@ -31,8 +32,8 @@ function buildPayload(
 // POST /api/games/{conversationId}/backgammon-move
 export async function POST(request: NextRequest, { params }: { params: Promise<{ conversationId: string }> }) {
   try {
-    const auth = getAuthFromRequest(request);
-    if (!auth) return NextResponse.json({ error: 'Nicht autorisiert' }, { status: 401 });
+    const auth = await getAuthFromRequest(request);
+    if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
     const { conversationId } = await params;
     const body = await request.json();
@@ -41,12 +42,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const session = await prisma.gameSession.findFirst({
       where: { conversationId, status: 'ACTIVE', gameType: 'backgammon' },
     });
-    if (!session) return NextResponse.json({ error: 'Kein aktives Backgammon-Spiel' }, { status: 404 });
+    if (!session) return apiError(request, 'GAME_NOT_ACTIVE', 404);
 
     let myColor: Player;
     if (auth.userId === session.playerBlack) myColor = 'B';
     else if (auth.userId === session.playerWhite) myColor = 'W';
-    else return NextResponse.json({ error: 'Kein Spielteilnehmer' }, { status: 403 });
+    else return apiError(request, 'GAME_NOT_PARTICIPANT', 403);
 
     let state = JSON.parse(session.board) as BackgammonState;
     let currentPlayer = session.currentPlayer as Player;
@@ -72,10 +73,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     // --- Doubling: proposeDouble ---
     if (action === 'proposeDouble') {
-      if (currentPlayer !== myColor) return NextResponse.json({ error: 'Nicht am Zug' }, { status: 403 });
-      if (state.gamePhase !== 'ROLL') return NextResponse.json({ error: 'Verdopplung nur vor dem Würfeln' }, { status: 400 });
+      if (currentPlayer !== myColor) return apiError(request, 'GAME_NOT_YOUR_TURN', 403);
+      if (state.gamePhase !== 'ROLL') return apiError(request, 'GAME_DOUBLE_BEFORE_ROLL', 400);
       const { owner } = state.doublingCube;
-      if (owner !== null && owner !== myColor) return NextResponse.json({ error: 'Kein Cube-Besitz' }, { status: 400 });
+      if (owner !== null && owner !== myColor) return apiError(request, 'GAME_NO_CUBE_OWNERSHIP', 400);
 
       state = proposeDouble(state, myColor);
       const updated = await prisma.gameSession.update({
@@ -91,8 +92,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     // --- acceptDouble ---
     if (action === 'acceptDouble') {
-      if (state.gamePhase !== 'DOUBLE_PROPOSED') return NextResponse.json({ error: 'Keine Verdopplung offen' }, { status: 400 });
-      if (state.doubleProposedBy === myColor) return NextResponse.json({ error: 'Eigene Verdopplung' }, { status: 400 });
+      if (state.gamePhase !== 'DOUBLE_PROPOSED') return apiError(request, 'GAME_NO_DOUBLE_PENDING', 400);
+      if (state.doubleProposedBy === myColor) return apiError(request, 'GAME_OWN_DOUBLE', 400);
 
       state = acceptDouble(state, myColor);
       const updated = await prisma.gameSession.update({
@@ -108,8 +109,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     // --- declineDouble ---
     if (action === 'declineDouble') {
-      if (state.gamePhase !== 'DOUBLE_PROPOSED') return NextResponse.json({ error: 'Keine Verdopplung offen' }, { status: 400 });
-      if (state.doubleProposedBy === myColor) return NextResponse.json({ error: 'Eigene Verdopplung' }, { status: 400 });
+      if (state.gamePhase !== 'DOUBLE_PROPOSED') return apiError(request, 'GAME_NO_DOUBLE_PENDING', 400);
+      if (state.doubleProposedBy === myColor) return apiError(request, 'GAME_OWN_DOUBLE', 400);
 
       const result = declineDouble(state, myColor);
       state = result.state;
@@ -128,11 +129,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
 
     // Ab hier: Am-Zug-Check
-    if (currentPlayer !== myColor) return NextResponse.json({ error: 'Nicht am Zug' }, { status: 403 });
+    if (currentPlayer !== myColor) return apiError(request, 'GAME_NOT_YOUR_TURN', 403);
 
     // --- Roll ---
     if (action === 'roll') {
-      if (state.gamePhase !== 'ROLL') return NextResponse.json({ error: 'Nicht in der Würfel-Phase' }, { status: 400 });
+      if (state.gamePhase !== 'ROLL') return apiError(request, 'GAME_NOT_ROLL_PHASE', 400);
 
       const dice = rollDice();
       const isDoubles = dice[0] === dice[1];
@@ -170,15 +171,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     // --- Move ---
     if (action === 'move') {
-      if (state.gamePhase !== 'MOVE') return NextResponse.json({ error: 'Nicht in der Zug-Phase' }, { status: 400 });
+      if (state.gamePhase !== 'MOVE') return apiError(request, 'GAME_NOT_MOVE_PHASE', 400);
       const { from, to } = body;
       if (from === undefined || to === undefined) {
-        return NextResponse.json({ error: 'from und to fehlen' }, { status: 400 });
+        return apiError(request, 'GAME_MOVE_COORDS_REQUIRED', 400);
       }
 
       const validMoves = getAllValidMoves(state, myColor);
       const isValid = validMoves.some(m => m.from === from && m.to === to);
-      if (!isValid) return NextResponse.json({ error: 'Ungültiger Zug' }, { status: 400 });
+      if (!isValid) return apiError(request, 'GAME_INVALID_MOVE', 400);
       // Hinweis: Must-Use-Max wird (wie bisher) client-seitig erzwungen — eine
       // server-seitige Durchsetzung ist offen (s. drift-report H17), da applyMove
       // den genutzten Würfel auto-wählt und Bear-off-Kollisionen sonst legitime Züge ablehnen.
@@ -219,10 +220,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     // --- End Turn ---
     if (action === 'endTurn') {
-      if (state.gamePhase !== 'MOVE') return NextResponse.json({ error: 'Nicht in der Zug-Phase' }, { status: 400 });
+      if (state.gamePhase !== 'MOVE') return apiError(request, 'GAME_NOT_MOVE_PHASE', 400);
       const validMoves = getAllValidMoves(state, myColor);
       if (validMoves.length > 0) {
-        return NextResponse.json({ error: 'Noch gültige Züge vorhanden' }, { status: 400 });
+        return apiError(request, 'GAME_MOVES_REMAINING', 400);
       }
 
       currentPlayer = opponent(myColor);
@@ -242,11 +243,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // --- Reset Turn (alle Züge dieses Zuges rückgängig auf den Stand nach dem Würfeln) ---
     if (action === 'resetTurn') {
       if (state.gamePhase !== 'MOVE') {
-        return NextResponse.json({ error: 'Nichts zum Zurücksetzen' }, { status: 400 });
+        return apiError(request, 'GAME_NOTHING_TO_RESET', 400);
       }
       const ts = state.turnStart;
       if (!ts) {
-        return NextResponse.json({ error: 'Kein Zug zum Zurücksetzen' }, { status: 400 });
+        return apiError(request, 'GAME_NO_MOVE_TO_RESET', 400);
       }
 
       state = {
@@ -270,8 +271,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ data: { ...updated, board: state, gameType: 'backgammon' } });
     }
 
-    return NextResponse.json({ error: 'Unbekannte Aktion' }, { status: 400 });
+    return apiError(request, 'GAME_UNKNOWN_ACTION', 400);
   } catch (err) {
-    return handleRouteError(err, 'Backgammon-Zug fehlgeschlagen');
+    return handleRouteError(request, err, 'Backgammon-Zug fehlgeschlagen');
   }
 }

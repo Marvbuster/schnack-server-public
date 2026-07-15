@@ -2,27 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // Neue OneTimePreKeys nachliefern
 export async function POST(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { oneTimePreKeys } = await request.json();
 
     if (!Array.isArray(oneTimePreKeys) || oneTimePreKeys.length === 0) {
-      return NextResponse.json(
-        { error: 'oneTimePreKeys Array erforderlich' },
-        { status: 400 },
-      );
+      return apiError(request, 'KEYS_PREKEYS_REQUIRED', 400);
     }
 
     // Storage-Abuse verhindern: Anzahl pro Aufruf begrenzen.
     const MAX_PREKEYS = 200;
     if (oneTimePreKeys.length > MAX_PREKEYS) {
-      return NextResponse.json(
-        { error: `Maximal ${MAX_PREKEYS} Keys pro Aufruf` },
-        { status: 400 },
-      );
+      return apiError(request, 'KEYS_TOO_MANY_PREKEYS', 400, { max: MAX_PREKEYS });
     }
 
     const preKeyData = oneTimePreKeys.map(
@@ -43,8 +38,8 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Key-Nachlieferung fehlgeschlagen');
+    return handleRouteError(request, err, 'Key-Nachlieferung fehlgeschlagen');
   }
 }

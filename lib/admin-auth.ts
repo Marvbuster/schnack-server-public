@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { NextRequest, NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
+import { apiError } from '@/lib/i18n';
 
 // Separate admin signing secret (defense-in-depth: a leaked user-token secret
 // must not forge admin sessions). Falls back to JWT_SECRET if unset, so existing
@@ -106,6 +107,8 @@ export function requireAdminApi(request: NextRequest): AdminPayload {
 
 // MARK: - Error Response Helper
 
-export function adminUnauthorizedResponse() {
-  return NextResponse.json({ error: 'Nicht autorisiert' }, { status: 401 });
+// Hybrid-Contract (specs/api-error-codes.md §3.2): stabiler `code` +
+// lokalisierter `error`-Fallback. Braucht den Request für die Locale-Verhandlung.
+export function adminUnauthorizedResponse(req: { headers: Headers }) {
+  return apiError(req, 'ADMIN_UNAUTHORIZED', 401);
 }

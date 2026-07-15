@@ -4,13 +4,14 @@ import { prisma } from '@/lib/prisma';
 import { uploadToS3, buildVideoS3Key } from '@/lib/upload/s3';
 import { v4 as uuidv4 } from 'uuid';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 const MAX_SIZE = parseInt(process.env.MAX_VIDEO_SIZE || '104857600'); // 100MB
 const MAX_DURATION = 180; // 3 Minuten
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
 
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
@@ -21,7 +22,7 @@ export async function POST(request: NextRequest) {
     const height = parseInt(formData.get('height') as string || '0');
 
     if (!file || !conversationId) {
-      return NextResponse.json({ error: 'file und conversationId erforderlich' }, { status: 400 });
+      return apiError(request, 'MEDIA_VIDEO_INVALID_REQUEST', 400);
     }
 
     // Membership prüfen
@@ -29,25 +30,21 @@ export async function POST(request: NextRequest) {
       where: { conversationId_userId: { conversationId, userId: auth.userId } },
     });
     if (!participant || participant.leftAt) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'MEDIA_ACCESS_DENIED', 403);
     }
 
     if (file.size > MAX_SIZE) {
-      return NextResponse.json(
-        { error: `Video zu groß (max ${Math.round(MAX_SIZE / 1024 / 1024)}MB)` },
-        { status: 413 },
-      );
+      return apiError(request, 'MEDIA_VIDEO_TOO_LARGE', 413, {
+        max: Math.round(MAX_SIZE / 1024 / 1024),
+      });
     }
 
     if (!file.type.startsWith('video/')) {
-      return NextResponse.json({ error: 'Nur Videodateien erlaubt' }, { status: 400 });
+      return apiError(request, 'MEDIA_INVALID_VIDEO_TYPE', 400);
     }
 
     if (duration > MAX_DURATION) {
-      return NextResponse.json(
-        { error: `Video zu lang (max ${MAX_DURATION / 60} Minuten)` },
-        { status: 400 },
-      );
+      return apiError(request, 'MEDIA_VIDEO_TOO_LONG', 400, { max: MAX_DURATION / 60 });
     }
 
     const videoId = uuidv4();
@@ -79,8 +76,8 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Video-Upload fehlgeschlagen');
+    return handleRouteError(request, err, 'Video-Upload fehlgeschlagen');
   }
 }

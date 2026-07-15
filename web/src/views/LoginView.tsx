@@ -6,6 +6,8 @@ import { createChannel, pollChannel } from "../api/webAuth";
 import { ApiError } from "../api/http";
 import type { CreateChannelResponse, PollAuthorized, QrPayload } from "../api/types";
 import { generateEphemeral, securityCode } from "../crypto/webLogin";
+import { LanguageSwitcher, useI18n } from "../i18n";
+import { apiErrorText } from "../i18n/errorText";
 import { useAuthStore } from "../store/authStore";
 
 type Phase = "loading" | "waiting" | "expired" | "declined" | "error";
@@ -28,6 +30,7 @@ function detectWebDevice(): string {
 }
 
 export default function LoginView() {
+  const { t } = useI18n();
   const completeLogin = useAuthStore((s) => s.completeLogin);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const webEphPrivRef = useRef<Uint8Array | null>(null); // NIE persistiert
@@ -52,7 +55,7 @@ export default function LoginView() {
       if (!webEphPriv) return;
       const result = await completeLogin(poll, webEphPriv);
       if (!result.ok) {
-        setErrorMsg("Anmeldung fehlgeschlagen — bitte erneut versuchen.");
+        setErrorMsg(t("login.auth_failed_error"));
         setPhase("error");
       }
       // Bei Erfolg wechselt App via authStore.status auf die Shell.
@@ -128,7 +131,7 @@ export default function LoginView() {
       pollTimer.current = setTimeout(poll, POLL_INTERVAL_MS);
     } catch (e) {
       setErrorMsg(
-        e instanceof ApiError ? e.message : "Verbindung zum Server fehlgeschlagen.",
+        e instanceof ApiError ? apiErrorText(t, e) : t("login.connection_error"),
       );
       setPhase("error");
     }
@@ -158,36 +161,37 @@ export default function LoginView() {
   return (
     <div className="login-root">
       <div className="login-card">
+        <LanguageSwitcher className="lang-switcher login-lang" />
         <h1 className="brand">Schnack</h1>
-        <p className="login-sub">Am Computer / Tablet anmelden</p>
+        <p className="login-sub">{t("login.subtitle")}</p>
 
         <div className="qr-wrap" data-phase={phase}>
           <canvas ref={canvasRef} className="qr-canvas" width={240} height={240} />
-          {phase === "loading" && <div className="qr-overlay">Code wird erzeugt…</div>}
-          {phase === "expired" && <div className="qr-overlay">QR-Code abgelaufen</div>}
-          {phase === "declined" && <div className="qr-overlay">Anmeldung abgelehnt</div>}
+          {phase === "loading" && <div className="qr-overlay">{t("login.qr_generating")}</div>}
+          {phase === "expired" && <div className="qr-overlay">{t("login.qr_expired")}</div>}
+          {phase === "declined" && <div className="qr-overlay">{t("login.qr_declined")}</div>}
           {phase === "error" && <div className="qr-overlay qr-error">{errorMsg}</div>}
         </div>
 
         {phase === "waiting" && (
           <>
             <div className="sec-code">
-              <span className="sec-code-label">Sicherheitscode</span>
+              <span className="sec-code-label">{t("login.security_code_label")}</span>
               <span className="sec-code-value">{code}</span>
             </div>
-            <p className="countdown">Gültig noch {secondsLeft}s</p>
+            <p className="countdown">{t("login.countdown", { seconds: secondsLeft })}</p>
             <ol className="login-steps">
-              <li>Öffne Schnack auf deinem Handy</li>
-              <li>Einstellungen → „Browser Schnack“</li>
-              <li>Scanne diesen Code</li>
+              <li>{t("login.step_open")}</li>
+              <li>{t("login.step_settings")}</li>
+              <li>{t("login.step_scan")}</li>
             </ol>
-            <p className="login-hint">Warte auf Bestätigung auf deinem Handy…</p>
+            <p className="login-hint">{t("login.waiting_hint")}</p>
           </>
         )}
 
         {(phase === "expired" || phase === "declined" || phase === "error") && (
           <button className="btn-primary" onClick={() => void startChannel()}>
-            Neuen Code erzeugen
+            {t("login.new_code_button")}
           </button>
         )}
       </div>

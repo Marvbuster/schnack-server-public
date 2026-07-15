@@ -2,10 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { generateAccessToken } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 import { channelSecretMatches, isExpired } from '@/lib/web-login';
 import { v4 as uuidv4 } from 'uuid';
-
-const NOT_FOUND = { error: 'Nicht gefunden' } as const;
 
 /**
  * GET /api/auth/web/channel/[id] — Poll (unauth + `X-Channel-Secret`, generalLimiter).
@@ -47,15 +46,12 @@ export async function GET(
 
     // Unbekannte id ODER falsches/fehlendes Secret → EINHEITLICH 404 (kein Oracle).
     if (!channel || !channelSecretMatches(presentedSecret, channel.secretHash)) {
-      return NextResponse.json(NOT_FOUND, { status: 404 });
+      return apiError(request, 'WEBLOGIN_NOT_FOUND', 404);
     }
 
     // Abgelaufen (nur relevant für noch nicht konsumierte Channels) → 410.
     if (channel.status !== 'CONSUMED' && isExpired(channel)) {
-      return NextResponse.json(
-        { error: 'Channel abgelaufen', code: 'CHANNEL_EXPIRED' },
-        { status: 410 },
-      );
+      return apiError(request, 'CHANNEL_EXPIRED', 410);
     }
 
     if (channel.status === 'PENDING') {
@@ -76,24 +72,21 @@ export async function GET(
         },
       });
       if (claim.count !== 1) {
-        return NextResponse.json(
-          { error: 'Channel bereits verwendet', code: 'CHANNEL_GONE' },
-          { status: 410 },
-        );
+        return apiError(request, 'CHANNEL_GONE', 410);
       }
 
       const user = channel.userId
         ? await prisma.user.findUnique({
             where: { id: channel.userId },
-            select: { id: true, email: true, name: true, avatarUrl: true, isActive: true },
+            select: { id: true, email: true, name: true, avatarUrl: true, isActive: true, tokenVersion: true },
           })
         : null;
 
       if (!user || !user.isActive) {
-        return NextResponse.json({ error: 'Konto ist deaktiviert' }, { status: 401 });
+        return apiError(request, 'AUTH_ACCOUNT_DISABLED', 401);
       }
 
-      const token = generateAccessToken({ userId: user.id, email: user.email });
+      const token = generateAccessToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
       const refreshToken = uuidv4();
       const refreshTTL = parseInt(process.env.JWT_REFRESH_TTL || '2592000');
       await prisma.refreshToken.create({
@@ -128,20 +121,14 @@ export async function GET(
         data: { status: 'CONSUMED', consumedAt: new Date() },
       });
       if (claim.count !== 1) {
-        return NextResponse.json(
-          { error: 'Channel bereits verwendet', code: 'CHANNEL_GONE' },
-          { status: 410 },
-        );
+        return apiError(request, 'CHANNEL_GONE', 410);
       }
       return NextResponse.json({ data: { status: 'declined' } });
     }
 
     // CONSUMED (oder Claim-Verlierer) → weg.
-    return NextResponse.json(
-      { error: 'Channel bereits verwendet', code: 'CHANNEL_GONE' },
-      { status: 410 },
-    );
+    return apiError(request, 'CHANNEL_GONE', 410);
   } catch (err) {
-    return handleRouteError(err, 'Channel-Abfrage fehlgeschlagen');
+    return handleRouteError(request, err, 'Channel-Abfrage fehlgeschlagen');
   }
 }

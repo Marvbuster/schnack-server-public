@@ -3,12 +3,13 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { buildInviteObject } from '@/lib/group-invites';
+import { apiError } from '@/lib/i18n';
 
 // GET /api/invites — offene (PENDING) Gruppen-Einladungen des Callers, neueste zuerst.
 // Feld-Kontrakt = Invite-Objekt (Spec §4), identisch zum `group:invite`-Socket-Payload.
 export async function GET(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
 
     const invites = await prisma.groupInvite.findMany({
       where: { invitedUserId: auth.userId, status: 'PENDING' },
@@ -56,8 +57,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ data });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Einladungen konnten nicht geladen werden');
+    return handleRouteError(request, err, 'Einladungen konnten nicht geladen werden');
   }
 }

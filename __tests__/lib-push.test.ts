@@ -1152,6 +1152,7 @@ describe('apns routing guard & participant query shape', () => {
             name: true,
             pushToken: true,
             pushPlatform: true,
+            pushLocale: true,
             isOnline: true,
             settings: { select: { showPushPreview: true, notificationSound: true } },
           },
@@ -1281,6 +1282,29 @@ describe('push content preview (opt-in encContent fan-out)', () => {
     expect(body).not.toHaveProperty('encContent');
     expect(body).not.toHaveProperty('x3dhHeader');
     expect(Object.keys(body).sort()).toEqual(['aps', 'conversationId', 'messageId', 'recipientUserId', 'senderId'].sort());
+  });
+
+  it('rendert den Body in der gespeicherten Geräte-Locale des Empfängers (E9)', async () => {
+    // specs/i18n.md G8/E9: „Neue Nachricht" wird pro Empfänger server-seitig in
+    // dessen pushLocale gerendert. FR-Gerät → „Nouveau message". Titel bleibt
+    // der Absendername (dynamisch, nicht lokalisiert).
+    setApnsEnv();
+    stubSign();
+    findManyMock.mockResolvedValue([
+      { user: { id: 'off-1', name: 'Anna', pushToken: 'tok-off-1', pushPlatform: 'ios', pushLocale: 'fr', isOnline: false, settings: { showPushPreview: false, notificationSound: true } } },
+    ]);
+    const { body } = await fanoutApnsBody();
+    expect(body.aps.alert.title).toBe('Anna');
+    expect(body.aps.alert.body).toBe('Nouveau message');
+  });
+
+  it('fehlende pushLocale (Altclient) → DE-Fallback „Neue Nachricht"', async () => {
+    setApnsEnv();
+    stubSign();
+    // participant() setzt bewusst KEINE pushLocale → resolvePushLocale → de.
+    findManyMock.mockResolvedValue([participant('off-1', false)]);
+    const { body } = await fanoutApnsBody();
+    expect(body.aps.alert.body).toBe('Neue Nachricht');
   });
 });
 

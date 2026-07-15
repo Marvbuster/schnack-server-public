@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { sendFCM } from './fcm';
+import { pushText, resolvePushLocale } from '@/lib/i18n';
 import { readFileSync } from 'fs';
 import { createSign } from 'crypto';
 import http2 from 'http2';
@@ -22,7 +23,11 @@ let apnsKey: string | null = null;
 
 export interface PushPayload {
   title: string;
-  body: string;
+  // Optional: der Message-Push-Body wird pro Empfänger in dessen gespeicherter
+  // Geräte-Locale gerendert (sendPushToConversation, specs/i18n.md G8/E9) — der
+  // auslösende Aufrufer übergibt KEINEN deutschen Literal-Text mehr. Direkte
+  // sendPushNotification-Aufrufer setzen `body` selbst.
+  body?: string;
   conversationId: string;
   messageId: string;
   senderId: string;
@@ -132,6 +137,7 @@ export async function sendPushToConversation(
           name: true,
           pushToken: true,
           pushPlatform: true,
+          pushLocale: true,
           isOnline: true,
           settings: { select: { showPushPreview: true, notificationSound: true } },
         },
@@ -175,13 +181,19 @@ export async function sendPushToConversation(
 
   await Promise.allSettled(
     offlineUsers.map((p) => {
-      let perUserPayload = payload;
+      // Body in der gespeicherten Geräte-Locale des Empfängers rendern (E9). Der
+      // Titel bleibt der Absender-/Gruppenname (dynamisch, nicht lokalisiert).
+      const locale = resolvePushLocale(p.user.pushLocale);
+      let perUserPayload: PushPayload = {
+        ...payload,
+        body: pushText(locale, 'new_message'),
+      };
       if (isTextMessage && p.user.settings?.showPushPreview) {
         const row = recipientMap.get(p.user.id);
         // Legacy-Nachrichten ohne MessageRecipient-Row → generischer Fallback.
         if (row) {
           perUserPayload = {
-            ...payload,
+            ...perUserPayload,
             encContent: row.content,
             x3dhHeader: row.x3dhHeader ?? undefined,
           };

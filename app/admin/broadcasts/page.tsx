@@ -1,4 +1,6 @@
 import { prisma } from '@/lib/prisma';
+import { getUiLocale } from '@/lib/i18n/ui/server';
+import { tUi, type UiKey } from '@/lib/i18n/ui';
 import { BroadcastForm } from './actions';
 import { BroadcastHistory } from './history';
 import { PageHeader, Card, StatTile, SectionHeader, EmptyState } from '../ui';
@@ -7,6 +9,11 @@ import { PageHeader, Card, StatTile, SectionHeader, EmptyState } from '../ui';
 const HISTORY_LIMIT = 50;
 
 export default async function AdminBroadcastsPage() {
+  const locale = await getUiLocale();
+  const t = (key: UiKey, args?: Record<string, string | number>) =>
+    tUi(locale, key, args);
+  const nf = (n: number) => n.toLocaleString(locale);
+
   const broadcasts = await prisma.broadcast.findMany({
     orderBy: { createdAt: 'desc' },
     take: HISTORY_LIMIT,
@@ -76,47 +83,51 @@ export default async function AdminBroadcastsPage() {
   return (
     <div>
       <PageHeader
-        title="Broadcast"
-        subtitle="Ankündigungen an alle oder ausgewählte Nutzer senden"
+        title={t('admin.nav.broadcast')}
+        subtitle={t('admin.broadcast.subtitle')}
       />
 
       {/* Kennzahlen */}
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
-        <StatTile label="Broadcasts gesamt" value={totalBroadcasts} />
+        <StatTile label={t('admin.broadcast.stat_total')} value={totalBroadcasts} locale={locale} />
         <StatTile
-          label="Empfänger gesamt"
+          label={t('admin.broadcast.stat_recipients')}
           value={totalRecipients}
-          hint={`${readRecipients.toLocaleString('de-DE')} gelesen`}
+          hint={t('admin.broadcast.stat_recipients_hint', { count: nf(readRecipients) })}
+          locale={locale}
         />
         <StatTile
-          label="Ø Gelesen-Rate"
-          value={`${readRate.toLocaleString('de-DE')} %`}
+          label={t('admin.broadcast.stat_read_rate')}
+          value={`${nf(readRate)} %`}
           tone="positive"
-          hint="über alle Broadcasts"
+          hint={t('admin.broadcast.stat_read_rate_hint')}
+          locale={locale}
         />
       </div>
 
       {/* Neue Ankündigung */}
       <div className="mb-8">
-        <SectionHeader title="Neue Ankündigung senden" />
+        <SectionHeader title={t('admin.broadcast.section_new')} />
         <Card className="p-4">
           <BroadcastForm />
         </Card>
       </div>
 
       {/* Historie */}
-      <SectionHeader title="Verlauf" count={totalBroadcasts} />
+      <SectionHeader title={t('admin.broadcast.section_history')} count={totalBroadcasts} locale={locale} />
       {truncated && (
         <p className="text-xs text-neutral-500 -mt-1 mb-3">
-          Zeige die {history.length.toLocaleString('de-DE')} neuesten von{' '}
-          {totalBroadcasts.toLocaleString('de-DE')}.
+          {t('admin.broadcast.showing_newest', {
+            shown: nf(history.length),
+            total: nf(totalBroadcasts),
+          })}
         </p>
       )}
       {history.length === 0 ? (
         <Card className="p-0">
           <EmptyState
-            title="Noch keine Ankündigungen."
-            hint="Sende oben deine erste Ankündigung."
+            title={t('admin.broadcast.empty_title')}
+            hint={t('admin.broadcast.empty_hint')}
           />
         </Card>
       ) : (

@@ -1,6 +1,6 @@
 {
   "name": "schnack-api",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -15,7 +15,8 @@
     "predeploy": "npx prisma validate && npm test",
     "test": "vitest run",
     "test:watch": "vitest",
-    "mutation": "stryker run"
+    "mutation": "stryker run",
+    "i18n:guard": "node scripts/i18n-guard.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1016.0",

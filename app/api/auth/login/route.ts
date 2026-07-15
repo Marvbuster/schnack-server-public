@@ -4,16 +4,14 @@ import { comparePassword, generateAccessToken, normalizeEmail } from '@/lib/auth
 import { logger } from '@/lib/logger';
 import { v4 as uuidv4 } from 'uuid';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 export async function POST(request: NextRequest) {
   try {
     const { email: rawEmail, password } = await request.json();
 
     if (!rawEmail || !password) {
-      return NextResponse.json(
-        { error: 'Email und Passwort sind erforderlich' },
-        { status: 400 },
-      );
+      return apiError(request, 'AUTH_MISSING_CREDENTIALS', 400);
     }
 
     const email = normalizeEmail(rawEmail);
@@ -28,22 +26,17 @@ export async function POST(request: NextRequest) {
         avatarUrl: true,
         statusText: true,
         isActive: true,
+        tokenVersion: true,
       },
     });
 
     if (!user || !user.isActive) {
-      return NextResponse.json(
-        { error: 'Ungültige Anmeldedaten' },
-        { status: 401 },
-      );
+      return apiError(request, 'AUTH_INVALID_CREDENTIALS', 401);
     }
 
     const valid = await comparePassword(password, user.password);
     if (!valid) {
-      return NextResponse.json(
-        { error: 'Ungültige Anmeldedaten' },
-        { status: 401 },
-      );
+      return apiError(request, 'AUTH_INVALID_CREDENTIALS', 401);
     }
 
     // Update last seen
@@ -53,7 +46,7 @@ export async function POST(request: NextRequest) {
     });
 
     // Generate tokens
-    const token = generateAccessToken({ userId: user.id, email: user.email });
+    const token = generateAccessToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
     const refreshToken = uuidv4();
     const refreshTTL = parseInt(process.env.JWT_REFRESH_TTL || '2592000');
 
@@ -77,6 +70,6 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
-    return handleRouteError(err, 'Anmeldung fehlgeschlagen');
+    return handleRouteError(request, err, 'Anmeldung fehlgeschlagen');
   }
 }

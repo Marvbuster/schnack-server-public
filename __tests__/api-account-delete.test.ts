@@ -89,7 +89,7 @@ describe('DELETE /api/users/me — Konto-Löschung (Tombstone)', () => {
     );
     const body = await res.json();
     expect(res.status).toBe(401);
-    expect(body.error).toBe('Passwort falsch');
+    expect(body.code).toBe('ACCOUNT_CURRENT_PASSWORD_WRONG');
     expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
 

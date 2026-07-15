@@ -206,7 +206,7 @@ describe('GET /api/auth/web/channel/[id] — Poll pending + Secret-Schutz', () =
     const { channelId } = await createOk();
     const { status, body } = await jsonOf(await pollChannel(pollReq(channelId, 'wrong-secret'), params({ id: channelId })));
     expect(status).toBe(404);
-    expect(body.error).toBe('Nicht gefunden');
+    expect(body.code).toBe('WEBLOGIN_NOT_FOUND');
   });
 
   it('fehlendes Secret → 404', async () => {

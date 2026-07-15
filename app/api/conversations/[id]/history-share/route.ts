@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError, isValidIdentityKey } from '@/lib/route-utils';
 import { checkGroupRole } from '@/lib/group-permissions';
+import { apiError } from '@/lib/i18n';
 
 interface ShareItem {
   messageId: string;
@@ -26,7 +27,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
     const body = await request.json();
 
@@ -34,16 +35,16 @@ export async function POST(
     const forUserId: unknown = body.forUserId;
     const done: boolean = body.done === true;
     if (typeof inviteId !== 'string' || typeof forUserId !== 'string') {
-      return NextResponse.json({ error: 'inviteId und forUserId erforderlich' }, { status: 400 });
+      return apiError(request, 'GROUP_INVALID_REQUEST', 400);
     }
 
     // items 0–200; leerer Batch (`items: []`) NUR mit `done: true` erlaubt
     // (Finalisierungs-Batch: nichts Teilbares / letzter Batch schließt nur ab).
     if (!Array.isArray(body.items) || body.items.length > 200) {
-      return NextResponse.json({ error: 'items muss 0–200 Einträge haben' }, { status: 400 });
+      return apiError(request, 'GROUP_INVALID_REQUEST', 400);
     }
     if (body.items.length === 0 && !done) {
-      return NextResponse.json({ error: 'Leerer Batch nur mit done:true erlaubt' }, { status: 400 });
+      return apiError(request, 'GROUP_INVALID_REQUEST', 400);
     }
     // Jedes Item muss ein Objekt mit string-`messageId`/`content` sein — malformte
     // Items (null, fehlende/falsch typisierte Felder) → 400 statt TypeError/500.
@@ -54,7 +55,7 @@ export async function POST(
         typeof (it as { messageId?: unknown }).messageId !== 'string' ||
         typeof (it as { content?: unknown }).content !== 'string'
       ) {
-        return NextResponse.json({ error: 'Ungültiges item (messageId/content erforderlich)' }, { status: 400 });
+        return apiError(request, 'GROUP_INVALID_REQUEST', 400);
       }
     }
     const items: ShareItem[] = body.items;
@@ -62,17 +63,17 @@ export async function POST(
     // Caller muss aktives Mitglied sein.
     const perm = await checkGroupRole(conversationId, auth.userId, 'MEMBER');
     if (!perm.ok) {
-      return NextResponse.json({ error: perm.error }, { status: perm.status });
+      return apiError(request, perm.code, perm.status);
     }
 
     const invite = await prisma.groupInvite.findUnique({ where: { id: inviteId } });
     // Fremder/unpassender Invite → 404 (nicht ausplaudern).
     if (!invite || invite.conversationId !== conversationId) {
-      return NextResponse.json({ error: 'Einladung nicht gefunden' }, { status: 404 });
+      return apiError(request, 'GROUP_INVITE_NOT_FOUND', 404);
     }
     // Nur der Einlader darf für diesen Invite teilen (fremder Caller).
     if (invite.invitedBy !== auth.userId) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'CONV_FORBIDDEN', 403);
     }
     // Invite muss angenommen sein, History-Sharing gewünscht, Ziel korrekt.
     if (
@@ -80,7 +81,7 @@ export async function POST(
       invite.historyShare === 'NONE' ||
       invite.invitedUserId !== forUserId
     ) {
-      return NextResponse.json({ error: 'Ungültige Einladung für History-Sharing' }, { status: 400 });
+      return apiError(request, 'GROUP_INVITE_INVALID_FOR_HISTORY', 400);
     }
 
     // forUserId muss aktives Mitglied sein → joinedAt als Historie-Grenze.
@@ -88,7 +89,7 @@ export async function POST(
       where: { conversationId_userId: { conversationId, userId: forUserId } },
     });
     if (!target || target.leftAt) {
-      return NextResponse.json({ error: 'Zielnutzer ist kein Mitglied' }, { status: 400 });
+      return apiError(request, 'GROUP_TARGET_NOT_MEMBER', 400);
     }
     const joinedAt = target.joinedAt;
 
@@ -105,10 +106,7 @@ export async function POST(
 
     // Format-Guard: senderIdentityKey (falls gesetzt) muss ein valider 32B-Base64-Pubkey sein.
     if (items.some((it) => it.senderIdentityKey != null && !isValidIdentityKey(it.senderIdentityKey))) {
-      return NextResponse.json(
-        { error: 'senderIdentityKey muss ein Base64-kodierter 32-Byte-Pubkey sein' },
-        { status: 400 }
-      );
+      return apiError(request, 'MSG_INVALID_IDENTITY_KEY', 400);
     }
 
     const rows = items
@@ -138,8 +136,8 @@ export async function POST(
     return NextResponse.json({ data: { added: result.count } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'History-Sharing fehlgeschlagen');
+    return handleRouteError(request, err, 'History-Sharing fehlgeschlagen');
   }
 }

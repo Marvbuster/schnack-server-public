@@ -127,7 +127,7 @@ describe('POST /api/upload/file', () => {
   it('401 Unauthorized when no Bearer token', async () => {
     const res = await filePOST(uploadRequest(validFd(), null));
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(await res.json()).toEqual({ error: 'Nicht autorisiert', code: 'AUTH_UNAUTHORIZED' });
     expect(participantFindUnique).not.toHaveBeenCalled();
   });
 
@@ -139,7 +139,7 @@ describe('POST /api/upload/file', () => {
     });
     const res = await filePOST(req);
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(await res.json()).toEqual({ error: 'Nicht autorisiert', code: 'AUTH_UNAUTHORIZED' });
   });
 
   // --- Validation -----------------------------------------------------------
@@ -174,7 +174,7 @@ describe('POST /api/upload/file', () => {
     participantFindUnique.mockResolvedValue(null);
     const res = await filePOST(uploadRequest(validFd()));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect(await res.json()).toEqual({ error: 'Kein Zugriff', code: 'MEDIA_ACCESS_DENIED' });
     expect(uploadToS3Mock).not.toHaveBeenCalled();
   });
 
@@ -185,7 +185,7 @@ describe('POST /api/upload/file', () => {
     });
     const res = await filePOST(uploadRequest(validFd()));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect(await res.json()).toEqual({ error: 'Kein Zugriff', code: 'MEDIA_ACCESS_DENIED' });
   });
 
   it('membership is keyed by JWT userId, NOT a body value (IDOR-safe)', async () => {
@@ -207,6 +207,7 @@ describe('POST /api/upload/file', () => {
     expect(res.status).toBe(413);
     expect(await res.json()).toEqual({
       error: `Datei zu groß (max ${fileMaxMb}MB)`,
+      code: 'MEDIA_FILE_TOO_LARGE',
     });
     expect(uploadToS3Mock).not.toHaveBeenCalled();
   });
@@ -269,7 +270,7 @@ describe('POST /api/upload/file', () => {
     const res = await filePOST(uploadRequest(validFd()));
     expect(res.status).toBe(500);
     const json = await res.json();
-    expect(json).toEqual({ error: 'Datei-Upload fehlgeschlagen' });
+    expect(json).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
     expect(JSON.stringify(json)).not.toContain('topsecret');
     expect(JSON.stringify(json)).not.toContain('secretAccessKey');
   });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { handleRouteError, isValidIdentityKey } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 import {
   WEB_LOGIN_CHANNEL_TTL_MS,
   cleanupExpiredChannels,
@@ -23,10 +24,7 @@ export async function POST(request: NextRequest) {
     const { webPub, deviceInfo } = body ?? {};
 
     if (!isValidIdentityKey(webPub)) {
-      return NextResponse.json(
-        { error: 'Ungültiger Schlüssel', code: 'INVALID_KEY' },
-        { status: 400 },
-      );
+      return apiError(request, 'INVALID_KEY', 400);
     }
 
     // Lazy-Cleanup: lange abgelaufene Channels vor dem Anlegen entfernen (kein Cron).
@@ -57,6 +55,6 @@ export async function POST(request: NextRequest) {
       { status: 201 },
     );
   } catch (err) {
-    return handleRouteError(err, 'Channel konnte nicht erstellt werden');
+    return handleRouteError(request, err, 'Channel konnte nicht erstellt werden');
   }
 }

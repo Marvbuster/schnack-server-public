@@ -4,6 +4,7 @@ import { validateEmail, normalizeEmail } from '@/lib/auth';
 import { requireAdminApi, adminUnauthorizedResponse } from '@/lib/admin-auth';
 import { randomBytes } from 'crypto';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 const INVITE_TTL_DAYS = 14;
 // Wählbare TTLs im Admin-Dropdown (Tage). Serverseitig gewhitelistet.
@@ -34,9 +35,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ data: enriched });
   } catch (err) {
     if (err instanceof Error && err.message === 'AdminUnauthorized') {
-      return adminUnauthorizedResponse();
+      return adminUnauthorizedResponse(request);
     }
-    return handleRouteError(err, 'Fehler beim Laden der Einladungen');
+    return handleRouteError(request, err, 'Fehler beim Laden der Einladungen');
   }
 }
 
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
     const email = normalizeEmail(rawEmail);
 
     if (!email || !validateEmail(email)) {
-      return NextResponse.json({ error: 'Gültige E-Mail-Adresse erforderlich' }, { status: 400 });
+      return apiError(request, 'ADMIN_INVITE_EMAIL_REQUIRED', 400);
     }
 
     // TTL wählbar (Dropdown): erlaubte Werte whitelisten, Default = INVITE_TTL_DAYS.
@@ -56,7 +57,7 @@ export async function POST(request: NextRequest) {
     // Prüfen ob User schon existiert
     const existingUser = await prisma.user.findUnique({ where: { email } });
     if (existingUser) {
-      return NextResponse.json({ error: 'Benutzer mit dieser E-Mail existiert bereits' }, { status: 409 });
+      return apiError(request, 'ADMIN_INVITE_USER_EXISTS', 409);
     }
 
     // Prüfen ob offene Einladung existiert
@@ -64,7 +65,7 @@ export async function POST(request: NextRequest) {
       where: { email, usedAt: null, expiresAt: { gt: new Date() } },
     });
     if (existingInvite) {
-      return NextResponse.json({ error: 'Offene Einladung für diese E-Mail existiert bereits' }, { status: 409 });
+      return apiError(request, 'ADMIN_INVITE_ALREADY_OPEN', 409);
     }
 
     const code = generateCode();
@@ -85,8 +86,8 @@ export async function POST(request: NextRequest) {
     }, { status: 201 });
   } catch (err) {
     if (err instanceof Error && err.message === 'AdminUnauthorized') {
-      return adminUnauthorizedResponse();
+      return adminUnauthorizedResponse(request);
     }
-    return handleRouteError(err, 'Einladung konnte nicht erstellt werden');
+    return handleRouteError(request, err, 'Einladung konnte nicht erstellt werden');
   }
 }

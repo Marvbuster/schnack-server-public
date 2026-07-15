@@ -115,7 +115,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
       ctx(),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.conversation.findUnique).not.toHaveBeenCalled();
     expect(uploadToS3).not.toHaveBeenCalled();
     expect(prismaMock.user.update).not.toHaveBeenCalled();
@@ -129,7 +129,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
     const res = await POST(post(imageForm()), ctx());
 
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Gruppe nicht gefunden' });
+    expect((await res.json()).code).toBe('GROUP_NOT_FOUND');
     expect(uploadToS3).not.toHaveBeenCalled();
     expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
@@ -143,7 +143,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
     const res = await POST(post(imageForm()), ctx());
 
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Gruppe nicht gefunden' });
+    expect((await res.json()).code).toBe('GROUP_NOT_FOUND');
     expect(uploadToS3).not.toHaveBeenCalled();
   });
 
@@ -164,7 +164,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
     const res = await POST(post(imageForm()), ctx());
 
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für diese Aktion' });
+    expect((await res.json()).code).toBe('GROUP_FORBIDDEN');
     // Nothing uploaded, no avatar mutated.
     expect(uploadToS3).not.toHaveBeenCalled();
     expect(prismaMock.conversation.update).not.toHaveBeenCalled();
@@ -181,7 +181,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
     const res = await POST(post(imageForm()), ctx());
 
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect((await res.json()).code).toBe('CONV_FORBIDDEN');
     expect(uploadToS3).not.toHaveBeenCalled();
     expect(prismaMock.conversation.update).not.toHaveBeenCalled();
   });
@@ -201,7 +201,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
     const res = await POST(post(imageForm()), ctx());
 
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect((await res.json()).code).toBe('CONV_FORBIDDEN');
     expect(uploadToS3).not.toHaveBeenCalled();
   });
 
@@ -211,7 +211,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
     moderatorSetup();
     const res = await POST(post(new FormData()), ctx());
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Datei erforderlich' });
+    expect((await res.json()).code).toBe('GROUP_AVATAR_FILE_REQUIRED');
     expect(uploadToS3).not.toHaveBeenCalled();
   });
 
@@ -219,7 +219,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
     moderatorSetup();
     const res = await POST(post(imageForm({ size: 10 * 1024 * 1024 + 1 })), ctx());
     expect(res.status).toBe(413);
-    expect(await res.json()).toEqual({ error: 'Datei zu groß (max 10MB)' });
+    expect((await res.json()).code).toBe('GROUP_AVATAR_TOO_LARGE');
     expect(uploadToS3).not.toHaveBeenCalled();
   });
 
@@ -227,7 +227,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
     moderatorSetup();
     const res = await POST(post(imageForm({ type: 'application/pdf' })), ctx());
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Nur Bilddateien erlaubt' });
+    expect((await res.json()).code).toBe('GROUP_AVATAR_INVALID_TYPE');
     expect(uploadToS3).not.toHaveBeenCalled();
   });
 
@@ -328,7 +328,7 @@ describe('POST /api/conversations/[id]/avatar', () => {
 
     expect(res.status).toBe(500);
     const body = await res.json();
-    expect(body).toEqual({ error: 'Gruppen-Avatar-Upload fehlgeschlagen' });
+    expect(body).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
     expect(JSON.stringify(body)).not.toContain('secret-host');
     // Avatar was never persisted since upload failed.
     expect(prismaMock.conversation.update).not.toHaveBeenCalled();

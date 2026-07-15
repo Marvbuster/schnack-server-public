@@ -3,19 +3,20 @@ import { requireAuth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { processImageUpload, type ImageUploadResult } from '@/lib/upload/image';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 const MAX_SIZE = parseInt(process.env.MAX_FILE_SIZE || '52428800');
 const MAX_FILES = 10;
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
 
     const formData = await request.formData();
     const conversationId = formData.get('conversationId') as string | null;
 
     if (!conversationId) {
-      return NextResponse.json({ error: 'conversationId erforderlich' }, { status: 400 });
+      return apiError(request, 'MEDIA_CONVERSATION_ID_REQUIRED', 400);
     }
 
     // Membership prüfen
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
       where: { conversationId_userId: { conversationId, userId: auth.userId } },
     });
     if (!participant || participant.leftAt) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'MEDIA_ACCESS_DENIED', 403);
     }
 
     // Thumbnail (optional, für E2E verschlüsselte Uploads)
@@ -41,20 +42,19 @@ export async function POST(request: NextRequest) {
     }
 
     if (files.length === 0) {
-      return NextResponse.json({ error: 'Mindestens eine Datei erforderlich' }, { status: 400 });
+      return apiError(request, 'MEDIA_NO_FILES', 400);
     }
 
     if (files.length > MAX_FILES) {
-      return NextResponse.json({ error: `Maximal ${MAX_FILES} Dateien` }, { status: 400 });
+      return apiError(request, 'MEDIA_TOO_MANY_FILES', 400, { max: MAX_FILES });
     }
 
     // Größen-Validierung (kein MIME-Check für E2E encrypted Blobs)
     for (const file of files) {
       if (file.size > MAX_SIZE) {
-        return NextResponse.json(
-          { error: `Datei zu groß (max ${Math.round(MAX_SIZE / 1024 / 1024)}MB)` },
-          { status: 413 },
-        );
+        return apiError(request, 'MEDIA_FILE_TOO_LARGE', 413, {
+          max: Math.round(MAX_SIZE / 1024 / 1024),
+        });
       }
     }
 
@@ -72,8 +72,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: results });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Bild-Upload fehlgeschlagen');
+    return handleRouteError(request, err, 'Bild-Upload fehlgeschlagen');
   }
 }

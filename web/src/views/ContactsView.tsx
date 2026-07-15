@@ -2,10 +2,12 @@
 import { useEffect, useState } from "react";
 import { listContacts } from "../api/contacts";
 import type { ContactEntryDTO } from "../api/types";
+import { useI18n } from "../i18n";
 import { usePresenceStore } from "../store/presenceStore";
 import Avatar from "./components/Avatar";
 
 export default function ContactsView() {
+  const { t } = useI18n();
   const [contacts, setContacts] = useState<ContactEntryDTO[] | null>(null);
   const [error, setError] = useState(false);
   const online = usePresenceStore((s) => s.online);
@@ -24,9 +26,9 @@ export default function ContactsView() {
     };
   }, []);
 
-  if (error) return <div className="list-empty">Kontakte konnten nicht geladen werden.</div>;
-  if (!contacts) return <div className="list-empty">Lade Kontakte…</div>;
-  if (contacts.length === 0) return <div className="list-empty">Keine Kontakte.</div>;
+  if (error) return <div className="list-empty">{t("contacts.load_error")}</div>;
+  if (!contacts) return <div className="list-empty">{t("contacts.loading")}</div>;
+  if (contacts.length === 0) return <div className="list-empty">{t("contacts.empty")}</div>;
 
   return (
     <ul className="contact-list">

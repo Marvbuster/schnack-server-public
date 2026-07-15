@@ -2,9 +2,11 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useUiI18n } from '@/lib/i18n/ui/provider';
 
 export default function AdminNewUserPage() {
   const router = useRouter();
+  const { t } = useUiI18n();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -26,13 +28,13 @@ export default function AdminNewUserPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        setError(data.error || 'Fehler beim Erstellen');
+        setError(data.error || t('admin.common.create_failed'));
         return;
       }
 
       router.push('/admin/users');
     } catch {
-      setError('Verbindungsfehler');
+      setError(t('admin.common.connection_error'));
     } finally {
       setLoading(false);
     }
@@ -40,7 +42,7 @@ export default function AdminNewUserPage() {
 
   return (
     <div>
-      <h2 className="text-xl font-bold mb-6">Neuer Benutzer</h2>
+      <h2 className="text-xl font-bold mb-6">{t('admin.users.new_title')}</h2>
 
       <form onSubmit={handleSubmit} className="max-w-md space-y-4">
         {error && (
@@ -51,7 +53,7 @@ export default function AdminNewUserPage() {
 
         <div>
           <label htmlFor="name" className="block text-sm text-neutral-400 mb-1">
-            Name
+            {t('admin.common.name')}
           </label>
           <input
             id="name"
@@ -66,7 +68,7 @@ export default function AdminNewUserPage() {
 
         <div>
           <label htmlFor="email" className="block text-sm text-neutral-400 mb-1">
-            E-Mail
+            {t('admin.common.email')}
           </label>
           <input
             id="email"
@@ -80,7 +82,7 @@ export default function AdminNewUserPage() {
 
         <div>
           <label htmlFor="password" className="block text-sm text-neutral-400 mb-1">
-            Passwort
+            {t('admin.common.password')}
           </label>
           <input
             id="password"
@@ -89,7 +91,7 @@ export default function AdminNewUserPage() {
             onChange={(e) => setPassword(e.target.value)}
             required
             className="w-full px-3 py-2 bg-neutral-900 border border-neutral-800 rounded-lg text-white placeholder-neutral-600 focus:outline-none focus:border-blue-500"
-            placeholder="Min. 8 Zeichen, 1 Großbuchstabe, 1 Zahl"
+            placeholder={t('admin.common.password_rules')}
           />
         </div>
 
@@ -99,14 +101,14 @@ export default function AdminNewUserPage() {
             disabled={loading}
             className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-600/50 text-white text-sm font-medium rounded-lg transition-colors"
           >
-            {loading ? 'Erstellen...' : 'Benutzer erstellen'}
+            {loading ? t('admin.common.creating') : t('admin.users.create_button')}
           </button>
           <button
             type="button"
             onClick={() => router.push('/admin/users')}
             className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-sm rounded-lg transition-colors"
           >
-            Abbrechen
+            {t('common.cancel')}
           </button>
         </div>
       </form>

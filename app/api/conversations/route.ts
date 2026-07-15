@@ -3,11 +3,12 @@ import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { maskPresence } from '@/lib/privacy';
+import { apiError } from '@/lib/i18n';
 
 // GET: List conversations for current user
 export async function GET(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     // Verlassene Gruppen bleiben als Nur-Lese-Archiv sichtbar (isMember: false) —
@@ -74,24 +75,24 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ data: conversations });
   } catch (err) {
-    return handleRouteError(err, 'Konversationen konnten nicht geladen werden');
+    return handleRouteError(request, err, 'Konversationen konnten nicht geladen werden');
   }
 }
 
 // POST: Create 1:1 conversation
 export async function POST(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const { participantId } = await request.json();
 
     if (!participantId) {
-      return NextResponse.json({ error: 'participantId erforderlich' }, { status: 400 });
+      return apiError(request, 'CONV_INVALID_REQUEST', 400);
     }
 
     if (participantId === auth.userId) {
-      return NextResponse.json({ error: 'Kann keine Konversation mit sich selbst erstellen' }, { status: 400 });
+      return apiError(request, 'CONV_SELF_NOT_ALLOWED', 400);
     }
 
     // Check if 1:1 conversation already exists
@@ -183,6 +184,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ data: mapped });
   } catch (err) {
-    return handleRouteError(err, 'Fehler beim Erstellen der Konversation');
+    return handleRouteError(request, err, 'Fehler beim Erstellen der Konversation');
   }
 }

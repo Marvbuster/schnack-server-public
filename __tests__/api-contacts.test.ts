@@ -97,7 +97,7 @@ describe('GET /api/contacts', () => {
   it('401 when unauthenticated (no Bearer token)', async () => {
     const res = await GET(makeRequest('/api/contacts'));
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.contact.findMany).not.toHaveBeenCalled();
   });
 
@@ -205,7 +205,7 @@ describe('GET /api/contacts', () => {
     const res = await GET(authedRequest('/api/contacts', USER_ID));
     // Auth succeeded; only the DB query failed → 500.
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Kontakte konnten nicht geladen werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -276,7 +276,7 @@ describe('POST /api/contacts (friend request)', () => {
       makeRequest('/api/contacts', { method: 'POST', body: { email: 'x@test.de' } }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
 
@@ -285,7 +285,7 @@ describe('POST /api/contacts (friend request)', () => {
       authedRequest('/api/contacts', USER_ID, { method: 'POST', body: {} }),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Email oder userId erforderlich' });
+    expect((await res.json()).code).toBe('CONTACT_IDENTIFIER_REQUIRED');
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.contact.create).not.toHaveBeenCalled();
   });
@@ -299,7 +299,7 @@ describe('POST /api/contacts (friend request)', () => {
       }),
     );
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Nutzer nicht gefunden' });
+    expect((await res.json()).code).toBe('CONTACT_USER_NOT_FOUND');
     expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
       where: { email: 'ghost@test.de' },
       select: {
@@ -347,7 +347,7 @@ describe('POST /api/contacts (friend request)', () => {
       }),
     );
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Nutzer nicht gefunden' });
+    expect((await res.json()).code).toBe('CONTACT_USER_NOT_FOUND');
     expect(prismaMock.contact.create).not.toHaveBeenCalled();
   });
 
@@ -376,9 +376,7 @@ describe('POST /api/contacts (friend request)', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({
-      error: 'Kann sich nicht selbst als Kontakt hinzufügen',
-    });
+    expect((await res.json()).code).toBe('CONTACT_SELF_ADD');
     expect(prismaMock.contact.create).not.toHaveBeenCalled();
   });
 
@@ -509,7 +507,7 @@ describe('POST /api/contacts (friend request)', () => {
       }),
     );
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: 'Kontakt besteht bereits' });
+    expect((await res.json()).code).toBe('CONTACT_ALREADY_EXISTS');
     expect(prismaMock.contact.create).not.toHaveBeenCalled();
   });
 
@@ -595,7 +593,7 @@ describe('POST /api/contacts (friend request)', () => {
       }),
     );
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kontaktanfrage nicht möglich' });
+    expect((await res.json()).code).toBe('CONTACT_REQUEST_NOT_POSSIBLE');
     expect(prismaMock.contact.create).not.toHaveBeenCalled();
   });
 
@@ -629,7 +627,8 @@ describe('POST /api/contacts (friend request)', () => {
     );
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({
-      error: 'Kontakt konnte nicht hinzugefügt werden',
+      error: 'Ein Fehler ist aufgetreten',
+      code: 'SRV_INTERNAL',
     });
   });
 
@@ -645,7 +644,8 @@ describe('POST /api/contacts (friend request)', () => {
     );
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({
-      error: 'Kontakt konnte nicht hinzugefügt werden',
+      error: 'Ein Fehler ist aufgetreten',
+      code: 'SRV_INTERNAL',
     });
   });
 
@@ -731,7 +731,7 @@ describe('DELETE /api/contacts/[contactId]', () => {
       params({ contactId: CONTACT_ROW_ID }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.contact.deleteMany).not.toHaveBeenCalled();
   });
 
@@ -782,7 +782,7 @@ describe('DELETE /api/contacts/[contactId]', () => {
       params({ contactId: CONTACT_ROW_ID }),
     );
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Kontakt konnte nicht entfernt werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -811,7 +811,7 @@ describe('PATCH /api/contacts/[contactId]', () => {
       params({ contactId: 'foreign-id' }),
     );
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Kontakt nicht gefunden' });
+    expect((await res.json()).code).toBe('CONTACT_NOT_FOUND');
   });
 
   it('happy path: updates only whitelisted fields (nickname + isFavorite), scoped to user', async () => {
@@ -880,7 +880,7 @@ describe('PATCH /api/contacts/[contactId]', () => {
       params({ contactId: CONTACT_ROW_ID }),
     );
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Kontakt konnte nicht aktualisiert werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 
   it('500 when the DB throws (handleRouteError, not masked as 401)', async () => {
@@ -929,7 +929,7 @@ describe('POST /api/contacts/[contactId]/block', () => {
       params({ contactId: 'foreign-id' }),
     );
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Kontakt nicht gefunden' });
+    expect((await res.json()).code).toBe('CONTACT_NOT_FOUND');
     expect(prismaMock.contact.updateMany).toHaveBeenCalledWith({
       where: { id: 'foreign-id', userId: USER_ID },
       data: { isBlocked: true },

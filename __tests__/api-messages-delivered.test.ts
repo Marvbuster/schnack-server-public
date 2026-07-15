@@ -54,12 +54,14 @@ describe('POST /api/messages/delivered — auth + validation', () => {
   it('401 without a Bearer token', async () => {
     const res = await POST(req({ messageIds: ['m1'] }, false));
     expect(res.status).toBe(401);
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.message.findMany).not.toHaveBeenCalled();
   });
 
   it('400 when messageIds is missing', async () => {
     const res = await POST(req({}));
     expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('MSG_INVALID_REQUEST');
     expect(prismaMock.message.findMany).not.toHaveBeenCalled();
   });
 

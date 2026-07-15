@@ -6,27 +6,28 @@ import sharp from 'sharp';
 import { v4 as uuidv4 } from 'uuid';
 import { handleRouteError } from '@/lib/route-utils';
 import { emitUserUpdated } from '@/lib/user-events';
+import { apiError } from '@/lib/i18n';
 
 const MAX_SIZE = 10 * 1024 * 1024;
 
 // POST: Avatar hochladen
 export async function POST(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
 
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
 
     if (!file) {
-      return NextResponse.json({ error: 'Datei erforderlich' }, { status: 400 });
+      return apiError(request, 'ACCOUNT_AVATAR_FILE_REQUIRED', 400);
     }
 
     if (file.size > MAX_SIZE) {
-      return NextResponse.json({ error: 'Datei zu groß (max 10MB)' }, { status: 413 });
+      return apiError(request, 'ACCOUNT_AVATAR_TOO_LARGE', 413);
     }
 
     if (!file.type.startsWith('image/')) {
-      return NextResponse.json({ error: 'Nur Bilddateien erlaubt' }, { status: 400 });
+      return apiError(request, 'ACCOUNT_AVATAR_INVALID_TYPE', 400);
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
@@ -52,16 +53,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: { avatarUrl: key } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Avatar-Upload fehlgeschlagen');
+    return handleRouteError(request, err, 'Avatar-Upload fehlgeschlagen');
   }
 }
 
 // GET: Avatar URL(s) abrufen
 export async function GET(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get('userId') || auth.userId;
     const list = searchParams.get('list') === 'true';
@@ -88,7 +89,7 @@ export async function GET(request: NextRequest) {
         allowed = shared != null;
       }
       if (!allowed) {
-        return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+        return apiError(request, 'ACCOUNT_AVATAR_ACCESS_DENIED', 403);
       }
     }
 
@@ -111,27 +112,27 @@ export async function GET(request: NextRequest) {
     });
 
     if (!user?.avatarUrl) {
-      return NextResponse.json({ error: 'Kein Avatar vorhanden' }, { status: 404 });
+      return apiError(request, 'ACCOUNT_AVATAR_NOT_FOUND', 404);
     }
 
     const url = await getSignedDownloadUrl(user.avatarUrl);
     return NextResponse.json({ data: { url, expiresIn: 3600 } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Avatar-URL konnte nicht erstellt werden');
+    return handleRouteError(request, err, 'Avatar-URL konnte nicht erstellt werden');
   }
 }
 
 // PATCH: Bestehendes Avatar als aktiv setzen (aus Galerie auswählen)
 export async function PATCH(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { avatarKey } = await request.json();
 
     if (!avatarKey || !avatarKey.startsWith(`avatars/${auth.userId}/`)) {
-      return NextResponse.json({ error: 'Ungültiger Avatar-Key' }, { status: 400 });
+      return apiError(request, 'ACCOUNT_AVATAR_INVALID_KEY', 400);
     }
 
     await prisma.user.update({
@@ -142,8 +143,8 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ data: { avatarUrl: avatarKey } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Avatar konnte nicht gesetzt werden');
+    return handleRouteError(request, err, 'Avatar konnte nicht gesetzt werden');
   }
 }

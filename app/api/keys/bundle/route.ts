@@ -3,11 +3,12 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // Upload eigener PreKeyBundle + OneTimePreKeys
 export async function POST(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const {
       identityKey,
       identitySigningKey,
@@ -18,10 +19,7 @@ export async function POST(request: NextRequest) {
     } = await request.json();
 
     if (!identityKey || !signedPreKey || signedPreKeyId == null || !signedPreKeySig) {
-      return NextResponse.json(
-        { error: 'Alle Key-Bundle-Felder sind erforderlich' },
-        { status: 400 },
-      );
+      return apiError(request, 'KEYS_BUNDLE_INCOMPLETE', 400);
     }
 
     // identitySigningKey ist optional für Abwärtskompat: Legacy-Clients senden es nicht.
@@ -88,8 +86,8 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Key-Bundle-Upload fehlgeschlagen');
+    return handleRouteError(request, err, 'Key-Bundle-Upload fehlgeschlagen');
   }
 }

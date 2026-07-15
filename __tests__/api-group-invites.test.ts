@@ -133,7 +133,7 @@ describe('POST /api/conversations/[id]/invites', () => {
     participantsByUser({ [ME]: { role: 'MEMBER', leftAt: null } });
     const res = await invitePost(reqInvite({ userIds: [U2] }), params({ id: CONV }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Keine Berechtigung für diese Aktion' });
+    expect((await res.json()).code).toBe('GROUP_FORBIDDEN');
     expect(prismaMock.groupInvite.upsert).not.toHaveBeenCalled();
   });
 
@@ -357,6 +357,7 @@ describe('POST /api/invites/[id]/accept', () => {
     prismaMock.groupInvite.findUnique.mockResolvedValue({ id: 'inv-1', invitedUserId: 'someone-else', status: 'PENDING' });
     const res = await acceptPost(reqAccept(), params({ id: 'inv-1' }));
     expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe('INVITE_NOT_FOUND');
     expect(prismaMock.conversationParticipant.create).not.toHaveBeenCalled();
   });
 
@@ -364,6 +365,7 @@ describe('POST /api/invites/[id]/accept', () => {
     prismaMock.groupInvite.findUnique.mockResolvedValue({ id: 'inv-1', invitedUserId: U2, status: 'ACCEPTED' });
     const res = await acceptPost(reqAccept(), params({ id: 'inv-1' }));
     expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe('INVITE_NOT_OPEN');
     expect(prismaMock.conversationParticipant.create).not.toHaveBeenCalled();
   });
 
@@ -495,6 +497,7 @@ describe('POST /api/invites/[id]/decline', () => {
     prismaMock.groupInvite.findUnique.mockResolvedValue({ id: 'inv-1', invitedUserId: U2, status: 'ACCEPTED' });
     const res = await declinePost(reqDecline(), params({ id: 'inv-1' }));
     expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe('INVITE_NOT_OPEN');
     expect(prismaMock.groupInvite.update).not.toHaveBeenCalled();
   });
 });

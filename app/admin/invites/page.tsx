@@ -1,4 +1,7 @@
 import { prisma } from '@/lib/prisma';
+import { getUiLocale } from '@/lib/i18n/ui/server';
+import { tUi, type UiKey } from '@/lib/i18n/ui';
+import { type Locale } from '@/lib/i18n/locale';
 import { InviteForm, InviteActions } from './actions';
 import {
   PageHeader,
@@ -38,6 +41,10 @@ const SELECT = {
 } as const;
 
 export default async function AdminInvitesPage() {
+  const locale = await getUiLocale();
+  const t = (key: UiKey, args?: Record<string, string | number>) =>
+    tUi(locale, key, args);
+  const nf = (n: number) => n.toLocaleString(locale);
   const now = new Date();
 
   const [
@@ -79,61 +86,82 @@ export default async function AdminInvitesPage() {
   return (
     <div>
       <PageHeader
-        title="Einladungen"
-        subtitle={`${totalCount.toLocaleString('de-DE')} insgesamt erstellt`}
+        title={t('admin.nav.invites')}
+        subtitle={t('admin.invites.subtitle', { count: nf(totalCount) })}
       />
 
       {/* Funnel-Kacheln */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-        <StatTile label="Offen" value={pendingCount} tone="accent" hint="noch gültig" />
         <StatTile
-          label="Eingelöst"
+          label={t('admin.invites.stat_open')}
+          value={pendingCount}
+          tone="accent"
+          hint={t('admin.invites.stat_open_hint')}
+          locale={locale}
+        />
+        <StatTile
+          label={t('admin.invites.stat_used')}
           value={usedCount}
           tone="positive"
-          hint={`${conversion} % Conversion`}
+          hint={t('admin.invites.stat_used_hint', { count: nf(conversion) })}
+          locale={locale}
         />
-        <StatTile label="Abgelaufen" value={expiredCount} hint="ungenutzt verfallen" />
-        <StatTile label="Gesamt" value={totalCount} hint="alle Einladungen" />
+        <StatTile
+          label={t('admin.invites.stat_expired')}
+          value={expiredCount}
+          hint={t('admin.invites.stat_expired_hint')}
+          locale={locale}
+        />
+        <StatTile
+          label={t('admin.invites.stat_total')}
+          value={totalCount}
+          hint={t('admin.invites.stat_total_hint')}
+          locale={locale}
+        />
       </div>
 
       {/* Neue Einladung */}
       <Card className="p-4 mb-8">
-        <SectionHeader title="Neue Einladung erstellen" />
+        <SectionHeader title={t('admin.invites.section_new')} />
         <InviteForm />
       </Card>
 
       {/* Offene Einladungen */}
       <InviteSection
-        title="Offen"
+        locale={locale}
+        title={t('admin.invites.stat_open')}
         status="pending"
         count={pendingCount}
         invites={pending}
-        emptyTitle="Keine offenen Einladungen."
-        emptyHint="Erstelle oben eine neue Einladung."
+        emptyTitle={t('admin.invites.empty_pending_title')}
+        emptyHint={t('admin.invites.empty_pending_hint')}
       />
 
       {/* Eingelöste Einladungen */}
       <InviteSection
-        title="Eingelöst"
+        locale={locale}
+        title={t('admin.invites.stat_used')}
         status="used"
         count={usedCount}
         invites={used}
-        emptyTitle="Noch keine Einladung eingelöst."
+        emptyTitle={t('admin.invites.empty_used_title')}
       />
 
       {/* Abgelaufene Einladungen */}
       <InviteSection
-        title="Abgelaufen"
+        locale={locale}
+        title={t('admin.invites.stat_expired')}
         status="expired"
         count={expiredCount}
         invites={expired}
-        emptyTitle="Keine abgelaufenen Einladungen."
+        emptyTitle={t('admin.invites.empty_expired_title')}
       />
     </div>
   );
 }
 
 function InviteSection({
+  locale,
   title,
   status,
   count,
@@ -141,6 +169,7 @@ function InviteSection({
   emptyTitle,
   emptyHint,
 }: {
+  locale: Locale;
   title: string;
   status: InviteStatus;
   count: number;
@@ -148,16 +177,22 @@ function InviteSection({
   emptyTitle: string;
   emptyHint?: string;
 }) {
-  const dateColLabel =
-    status === 'used' ? 'Eingelöst' : status === 'expired' ? 'Abgelaufen' : 'Läuft ab';
+  const dateColKey: UiKey =
+    status === 'used'
+      ? 'admin.invites.col_redeemed'
+      : status === 'expired'
+        ? 'admin.invites.col_expired'
+        : 'admin.invites.col_expires';
 
   return (
     <div className="mb-8">
-      <SectionHeader title={title} count={count} />
+      <SectionHeader title={title} count={count} locale={locale} />
       {count > invites.length && (
         <p className="text-xs text-neutral-500 mb-2 -mt-1">
-          {invites.length.toLocaleString('de-DE')} von{' '}
-          {count.toLocaleString('de-DE')} angezeigt
+          {tUi(locale, 'admin.invites.shown_of', {
+            shown: invites.length.toLocaleString(locale),
+            count: count.toLocaleString(locale),
+          })}
         </p>
       )}
 
@@ -171,17 +206,17 @@ function InviteSection({
             <table className={TABLE}>
               <thead>
                 <tr className={THEAD_ROW}>
-                  <th className={TH}>E-Mail</th>
-                  <th className={TH}>Code</th>
-                  <th className={TH}>Erstellt</th>
-                  <th className={TH}>{dateColLabel}</th>
-                  <th className={TH}>Status</th>
-                  <th className={`${TH} text-right`}>Aktionen</th>
+                  <th className={TH}>{tUi(locale, 'admin.common.email')}</th>
+                  <th className={TH}>{tUi(locale, 'admin.invites.col_code')}</th>
+                  <th className={TH}>{tUi(locale, 'admin.common.created')}</th>
+                  <th className={TH}>{tUi(locale, dateColKey)}</th>
+                  <th className={TH}>{tUi(locale, 'admin.common.status')}</th>
+                  <th className={`${TH} text-right`}>{tUi(locale, 'admin.common.actions')}</th>
                 </tr>
               </thead>
               <tbody>
                 {invites.map((inv) => (
-                  <InviteTableRow key={inv.id} invite={inv} status={status} />
+                  <InviteTableRow key={inv.id} invite={inv} status={status} locale={locale} />
                 ))}
               </tbody>
             </table>
@@ -194,19 +229,21 @@ function InviteSection({
 
 const STATUS_BADGE: Record<
   InviteStatus,
-  { variant: 'accent' | 'status-active' | 'neutral'; label: string }
+  { variant: 'accent' | 'status-active' | 'neutral'; labelKey: UiKey }
 > = {
-  pending: { variant: 'accent', label: 'Offen' },
-  used: { variant: 'status-active', label: 'Eingelöst' },
-  expired: { variant: 'neutral', label: 'Abgelaufen' },
+  pending: { variant: 'accent', labelKey: 'admin.invites.badge_pending' },
+  used: { variant: 'status-active', labelKey: 'admin.invites.badge_used' },
+  expired: { variant: 'neutral', labelKey: 'admin.invites.badge_expired' },
 };
 
 function InviteTableRow({
   invite,
   status,
+  locale,
 }: {
   invite: InviteRow;
   status: InviteStatus;
+  locale: Locale;
 }) {
   const badge = STATUS_BADGE[status];
   const secondaryDate =
@@ -235,15 +272,15 @@ function InviteTableRow({
         </span>
       </td>
       <td className={`${TD} text-neutral-500 whitespace-nowrap`}>
-        {new Date(invite.createdAt).toLocaleDateString('de-DE')}
+        {new Date(invite.createdAt).toLocaleDateString(locale)}
       </td>
       <td className={`${TD} text-neutral-500 whitespace-nowrap`}>
         {secondaryDate
-          ? new Date(secondaryDate).toLocaleDateString('de-DE')
+          ? new Date(secondaryDate).toLocaleDateString(locale)
           : '—'}
       </td>
       <td className={TD}>
-        <Badge variant={badge.variant}>{badge.label}</Badge>
+        <Badge variant={badge.variant}>{tUi(locale, badge.labelKey)}</Badge>
       </td>
       <td className={`${TD} text-right`}>
         {status === 'pending' ? (

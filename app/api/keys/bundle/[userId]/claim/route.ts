@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // Claim PreKey Bundle (Handshake-Initiation) — Spec §3.3.
 //
@@ -16,7 +17,7 @@ export async function POST(
   { params }: { params: Promise<{ userId: string }> },
 ) {
   try {
-    requireAuth(request);
+    await requireAuth(request);
     const { userId } = await params;
 
     const bundle = await prisma.preKeyBundle.findUnique({
@@ -24,10 +25,7 @@ export async function POST(
     });
 
     if (!bundle) {
-      return NextResponse.json(
-        { error: 'Kein Key-Bundle für diesen Nutzer vorhanden' },
-        { status: 404 },
-      );
+      return apiError(request, 'KEYS_BUNDLE_NOT_FOUND', 404);
     }
 
     // Atomarer FIFO-Konsum: ältesten unbenutzten OTP suchen, dann via
@@ -80,8 +78,8 @@ export async function POST(
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Key-Bundle-Claim fehlgeschlagen');
+    return handleRouteError(request, err, 'Key-Bundle-Claim fehlgeschlagen');
   }
 }

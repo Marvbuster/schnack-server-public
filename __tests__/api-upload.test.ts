@@ -153,7 +153,7 @@ describe('POST /api/upload/image', () => {
 
     const res = await imagePOST(uploadRequest('/api/upload/image', fd, null));
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(await res.json()).toEqual({ error: 'Nicht autorisiert', code: 'AUTH_UNAUTHORIZED' });
     // Short-circuit: membership never queried.
     expect(participantFindUnique).not.toHaveBeenCalled();
   });
@@ -170,7 +170,7 @@ describe('POST /api/upload/image', () => {
     });
     const res = await imagePOST(req);
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(await res.json()).toEqual({ error: 'Nicht autorisiert', code: 'AUTH_UNAUTHORIZED' });
   });
 
   // --- Validation -----------------------------------------------------------
@@ -181,7 +181,10 @@ describe('POST /api/upload/image', () => {
 
     const res = await imagePOST(uploadRequest('/api/upload/image', fd));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'conversationId erforderlich' });
+    expect(await res.json()).toEqual({
+      error: 'conversationId erforderlich',
+      code: 'MEDIA_CONVERSATION_ID_REQUIRED',
+    });
     expect(processImageUploadMock).not.toHaveBeenCalled();
   });
 
@@ -193,6 +196,7 @@ describe('POST /api/upload/image', () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({
       error: 'Mindestens eine Datei erforderlich',
+      code: 'MEDIA_NO_FILES',
     });
   });
 
@@ -205,7 +209,10 @@ describe('POST /api/upload/image', () => {
 
     const res = await imagePOST(uploadRequest('/api/upload/image', fd));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Maximal 10 Dateien' });
+    expect(await res.json()).toEqual({
+      error: 'Maximal 10 Dateien',
+      code: 'MEDIA_TOO_MANY_FILES',
+    });
     expect(processImageUploadMock).not.toHaveBeenCalled();
   });
 
@@ -231,7 +238,7 @@ describe('POST /api/upload/image', () => {
 
     const res = await imagePOST(uploadRequest('/api/upload/image', fd));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect(await res.json()).toEqual({ error: 'Kein Zugriff', code: 'MEDIA_ACCESS_DENIED' });
     expect(processImageUploadMock).not.toHaveBeenCalled();
   });
 
@@ -246,7 +253,7 @@ describe('POST /api/upload/image', () => {
 
     const res = await imagePOST(uploadRequest('/api/upload/image', fd));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect(await res.json()).toEqual({ error: 'Kein Zugriff', code: 'MEDIA_ACCESS_DENIED' });
   });
 
   it('membership is keyed by JWT userId, NOT a body value (IDOR-safe)', async () => {
@@ -280,6 +287,7 @@ describe('POST /api/upload/image', () => {
     expect(res.status).toBe(413);
     expect(await res.json()).toEqual({
       error: `Datei zu groß (max ${imageMaxMb}MB)`,
+      code: 'MEDIA_FILE_TOO_LARGE',
     });
     expect(processImageUploadMock).not.toHaveBeenCalled();
   });
@@ -374,7 +382,7 @@ describe('POST /api/upload/image', () => {
     const res = await imagePOST(uploadRequest('/api/upload/image', fd));
     expect(res.status).toBe(500);
     const json = await res.json();
-    expect(json).toEqual({ error: 'Bild-Upload fehlgeschlagen' });
+    expect(json).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
     // Internal error detail must not leak to the client.
     expect(JSON.stringify(json)).not.toContain('topsecret');
     expect(JSON.stringify(json)).not.toContain('secretAccessKey');
@@ -417,7 +425,7 @@ describe('POST /api/upload/video', () => {
       uploadRequest('/api/upload/video', videoFd(), null),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(await res.json()).toEqual({ error: 'Nicht autorisiert', code: 'AUTH_UNAUTHORIZED' });
     expect(participantFindUnique).not.toHaveBeenCalled();
   });
 
@@ -430,6 +438,7 @@ describe('POST /api/upload/video', () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({
       error: 'file und conversationId erforderlich',
+      code: 'MEDIA_VIDEO_INVALID_REQUEST',
     });
   });
 
@@ -440,6 +449,7 @@ describe('POST /api/upload/video', () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({
       error: 'file und conversationId erforderlich',
+      code: 'MEDIA_VIDEO_INVALID_REQUEST',
     });
   });
 
@@ -449,7 +459,7 @@ describe('POST /api/upload/video', () => {
     participantFindUnique.mockResolvedValue(null);
     const res = await videoPOST(uploadRequest('/api/upload/video', videoFd()));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect(await res.json()).toEqual({ error: 'Kein Zugriff', code: 'MEDIA_ACCESS_DENIED' });
     expect(uploadToS3Mock).not.toHaveBeenCalled();
   });
 
@@ -460,7 +470,7 @@ describe('POST /api/upload/video', () => {
     });
     const res = await videoPOST(uploadRequest('/api/upload/video', videoFd()));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'Kein Zugriff' });
+    expect(await res.json()).toEqual({ error: 'Kein Zugriff', code: 'MEDIA_ACCESS_DENIED' });
   });
 
   it('membership keyed by JWT userId, not body (IDOR-safe)', async () => {
@@ -484,6 +494,7 @@ describe('POST /api/upload/video', () => {
     expect(res.status).toBe(413);
     expect(await res.json()).toEqual({
       error: `Video zu groß (max ${videoMaxMb}MB)`,
+      code: 'MEDIA_VIDEO_TOO_LARGE',
     });
     expect(uploadToS3Mock).not.toHaveBeenCalled();
   });
@@ -497,7 +508,10 @@ describe('POST /api/upload/video', () => {
       })),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Nur Videodateien erlaubt' });
+    expect(await res.json()).toEqual({
+      error: 'Nur Videodateien erlaubt',
+      code: 'MEDIA_INVALID_VIDEO_TYPE',
+    });
     expect(uploadToS3Mock).not.toHaveBeenCalled();
   });
 
@@ -508,7 +522,10 @@ describe('POST /api/upload/video', () => {
       uploadRequest('/api/upload/video', videoFd({ duration: '181' })),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Video zu lang (max 3 Minuten)' });
+    expect(await res.json()).toEqual({
+      error: 'Video zu lang (max 3 Minuten)',
+      code: 'MEDIA_VIDEO_TOO_LONG',
+    });
     expect(uploadToS3Mock).not.toHaveBeenCalled();
   });
 
@@ -612,7 +629,7 @@ describe('POST /api/upload/video', () => {
     );
     expect(res.status).toBe(500);
     const json = await res.json();
-    expect(json).toEqual({ error: 'Video-Upload fehlgeschlagen' });
+    expect(json).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
     expect(JSON.stringify(json)).not.toContain('topsecret');
   });
 });

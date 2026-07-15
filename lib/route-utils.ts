@@ -1,8 +1,30 @@
 import { NextResponse } from 'next/server';
+import { apiError } from './i18n';
 
-export function handleRouteError(err: unknown, msg: string, status = 500): NextResponse {
+/**
+ * Generischer Fehler-Responder für unerwartete Route-Exceptions
+ * (specs/i18n.md G7/§3.2, specs/api-error-codes.md — Code `SRV_INTERNAL`).
+ *
+ * Liefert den stabilen Contract-Code `SRV_INTERNAL` plus eine lokalisierte,
+ * GENERISCHE Meldung ("Ein Fehler ist aufgetreten"/EN/FR, gem. negotiateLocale).
+ * Der bisherige deutsche Kontext-Text (`msg`) ist ab jetzt REIN ein Server-LOG —
+ * er ist NIE user-facing (verhinderte zuvor lokalisierte 500er: EN/FR-Clients
+ * sahen deutschen Kontexttext). Neue Clients mappen `code → errors.srv_internal`
+ * in ihrer App-Sprache; der `error`-Text bleibt deprecated Fallback.
+ *
+ * @param req    Request (für die Locale-Verhandlung des Fallback-Textes)
+ * @param err    die geworfene Exception (nur ins Server-Log, nie in die Response)
+ * @param msg    deutscher Kontext fürs Server-Log (`[API] ${msg}:`)
+ * @param status HTTP-Status (Default 500)
+ */
+export function handleRouteError(
+  req: { headers: Headers },
+  err: unknown,
+  msg: string,
+  status = 500,
+): NextResponse {
   console.error(`[API] ${msg}:`, err);
-  return NextResponse.json({ error: msg }, { status });
+  return apiError(req, 'SRV_INTERNAL', status);
 }
 
 /**

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAdminApi, adminUnauthorizedResponse } from '@/lib/admin-auth';
 import { sendBroadcastPush } from '@/lib/push';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 const TITLE_MAX = 120;
 const CONTENT_MAX = 4000;
@@ -19,26 +20,20 @@ export async function POST(request: NextRequest) {
     const content = typeof body?.content === 'string' ? body.content.trim() : '';
 
     if (!title || !content) {
-      return NextResponse.json({ error: 'Titel und Text sind erforderlich' }, { status: 400 });
+      return apiError(request, 'ADMIN_BROADCAST_MISSING_FIELDS', 400);
     }
     if (title.length > TITLE_MAX) {
-      return NextResponse.json(
-        { error: `Titel darf höchstens ${TITLE_MAX} Zeichen haben` },
-        { status: 400 },
-      );
+      return apiError(request, 'ADMIN_BROADCAST_TITLE_TOO_LONG', 400, { max: TITLE_MAX });
     }
     if (content.length > CONTENT_MAX) {
-      return NextResponse.json(
-        { error: `Text darf höchstens ${CONTENT_MAX} Zeichen haben` },
-        { status: 400 },
-      );
+      return apiError(request, 'ADMIN_BROADCAST_CONTENT_TOO_LONG', 400, { max: CONTENT_MAX });
     }
 
     // linkUrl: optional, aber wenn gesetzt MUSS es https:// sein.
     let linkUrl: string | null = null;
     if (body?.linkUrl != null && body.linkUrl !== '') {
       if (typeof body.linkUrl !== 'string' || !body.linkUrl.startsWith('https://')) {
-        return NextResponse.json({ error: 'Link muss mit https:// beginnen' }, { status: 400 });
+        return apiError(request, 'ADMIN_BROADCAST_INVALID_LINK', 400);
       }
       linkUrl = body.linkUrl;
     }
@@ -51,7 +46,7 @@ export async function POST(request: NextRequest) {
     if (body?.ttlHours != null) {
       const ttlHours = Number(body.ttlHours);
       if (!Number.isFinite(ttlHours) || ttlHours <= 0) {
-        return NextResponse.json({ error: 'ttlHours muss größer als 0 sein' }, { status: 400 });
+        return apiError(request, 'ADMIN_BROADCAST_INVALID_TTL', 400);
       }
       expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
     }
@@ -61,7 +56,7 @@ export async function POST(request: NextRequest) {
     // malformtes userIds (String/Objekt) darf NICHT still im Alle-Zweig landen —
     // sonst broadcastet ein kaputter Admin-Request versehentlich an alle.
     if (body?.userIds != null && !Array.isArray(body.userIds)) {
-      return NextResponse.json({ error: 'userIds muss ein Array sein' }, { status: 400 });
+      return apiError(request, 'ADMIN_BROADCAST_INVALID_USERIDS', 400);
     }
     let recipientIds: string[];
     if (Array.isArray(body?.userIds)) {
@@ -121,9 +116,9 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'AdminUnauthorized') {
-      return adminUnauthorizedResponse();
+      return adminUnauthorizedResponse(request);
     }
-    return handleRouteError(err, 'Ankündigung konnte nicht erstellt werden');
+    return handleRouteError(request, err, 'Ankündigung konnte nicht erstellt werden');
   }
 }
 
@@ -182,8 +177,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ data });
   } catch (err) {
     if (err instanceof Error && err.message === 'AdminUnauthorized') {
-      return adminUnauthorizedResponse();
+      return adminUnauthorizedResponse(request);
     }
-    return handleRouteError(err, 'Fehler beim Laden der Ankündigungen');
+    return handleRouteError(request, err, 'Fehler beim Laden der Ankündigungen');
   }
 }

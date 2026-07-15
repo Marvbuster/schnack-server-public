@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError, isValidIdentityKey } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 import { isExpired } from '@/lib/web-login';
 
 /** Minimale decodierte Länge eines gültigen Wire-Blobs: nonce(12) + tag(16). */
@@ -33,18 +34,15 @@ function isValidEncryptedPayload(value: unknown): boolean {
  * erste Authorize gewinnt; jedes weitere → 409.
  */
 export async function POST(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const body = await request.json();
     const { channelId, decline, encryptedPayload, phoneEphPub } = body ?? {};
 
     if (typeof channelId !== 'string' || channelId.length === 0) {
-      return NextResponse.json(
-        { error: 'channelId erforderlich', code: 'INVALID_KEY' },
-        { status: 400 },
-      );
+      return apiError(request, 'INVALID_KEY', 400);
     }
 
     const channel = await prisma.webLoginChannel.findUnique({
@@ -53,19 +51,13 @@ export async function POST(request: NextRequest) {
     });
 
     if (!channel) {
-      return NextResponse.json({ error: 'Nicht gefunden' }, { status: 404 });
+      return apiError(request, 'WEBLOGIN_NOT_FOUND', 404);
     }
     if (isExpired(channel)) {
-      return NextResponse.json(
-        { error: 'Channel abgelaufen', code: 'CHANNEL_EXPIRED' },
-        { status: 410 },
-      );
+      return apiError(request, 'CHANNEL_EXPIRED', 410);
     }
     if (channel.status !== 'PENDING') {
-      return NextResponse.json(
-        { error: 'Channel bereits verwendet', code: 'CHANNEL_ALREADY_USED' },
-        { status: 409 },
-      );
+      return apiError(request, 'CHANNEL_ALREADY_USED', 409);
     }
 
     // --- Ablehnen ---
@@ -75,26 +67,17 @@ export async function POST(request: NextRequest) {
         data: { status: 'DECLINED', authorizedAt: new Date() },
       });
       if (res.count !== 1) {
-        return NextResponse.json(
-          { error: 'Channel bereits verwendet', code: 'CHANNEL_ALREADY_USED' },
-          { status: 409 },
-        );
+        return apiError(request, 'CHANNEL_ALREADY_USED', 409);
       }
       return NextResponse.json({ data: { status: 'declined' } });
     }
 
     // --- Autorisieren ---
     if (!isValidIdentityKey(phoneEphPub)) {
-      return NextResponse.json(
-        { error: 'Ungültiger Schlüssel', code: 'INVALID_KEY' },
-        { status: 400 },
-      );
+      return apiError(request, 'INVALID_KEY', 400);
     }
     if (!isValidEncryptedPayload(encryptedPayload)) {
-      return NextResponse.json(
-        { error: 'Ungültige Payload', code: 'INVALID_KEY' },
-        { status: 400 },
-      );
+      return apiError(request, 'INVALID_KEY', 400);
     }
 
     const res = await prisma.webLoginChannel.updateMany({
@@ -108,14 +91,11 @@ export async function POST(request: NextRequest) {
       },
     });
     if (res.count !== 1) {
-      return NextResponse.json(
-        { error: 'Channel bereits verwendet', code: 'CHANNEL_ALREADY_USED' },
-        { status: 409 },
-      );
+      return apiError(request, 'CHANNEL_ALREADY_USED', 409);
     }
 
     return NextResponse.json({ data: { status: 'authorized' } });
   } catch (err) {
-    return handleRouteError(err, 'Autorisierung fehlgeschlagen');
+    return handleRouteError(request, err, 'Autorisierung fehlgeschlagen');
   }
 }

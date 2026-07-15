@@ -145,14 +145,14 @@ describe('GET /api/games/[conversationId]', () => {
   it('401 JSON when no auth (getAuthFromRequest returns null → clean 401)', async () => {
     const res = await GET(makeRequest(`/api/games/${CONV}`), p());
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Nicht autorisiert');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('403 when caller is not a participant', async () => {
     participantMock.findFirst.mockResolvedValue(null);
     const res = await GET(authedRequest(`/api/games/${CONV}`, BLACK), p());
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Kein Zugriff');
+    expect((await res.json()).code).toBe('GAME_NO_ACCESS');
     // short-circuits before touching gameSession
     expect(gameSessionMock.findFirst).not.toHaveBeenCalled();
   });
@@ -195,13 +195,13 @@ describe('POST /api/games/[conversationId] (create)', () => {
       makeRequest(`/api/games/${CONV}`, { method: 'POST', body: { inviteMessageId: 'x' } }), p(),
     );
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Nicht autorisiert');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('400 when inviteMessageId missing', async () => {
     const res = await CREATE(authedRequest(`/api/games/${CONV}`, BLACK, { method: 'POST', body: {} }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('inviteMessageId fehlt');
+    expect((await res.json()).code).toBe('GAME_INVITE_MESSAGE_REQUIRED');
   });
 
   it('400 on invalid gameType', async () => {
@@ -210,7 +210,7 @@ describe('POST /api/games/[conversationId] (create)', () => {
       p(),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Ungültiger gameType');
+    expect((await res.json()).code).toBe('GAME_INVALID_TYPE');
   });
 
   it('403 when not a participant', async () => {
@@ -220,7 +220,7 @@ describe('POST /api/games/[conversationId] (create)', () => {
       p(),
     );
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Kein Zugriff');
+    expect((await res.json()).code).toBe('GAME_NO_ACCESS');
   });
 
   it('returns existing session unchanged when same gameType already active', async () => {
@@ -326,7 +326,7 @@ describe('POST /api/games/[conversationId] (create)', () => {
       p(),
     );
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe('Invite-Message nicht gefunden');
+    expect((await res.json()).code).toBe('GAME_INVITE_NOT_FOUND');
   });
 
   it('creates othello: accepter=Black(B begins), inviter(sender)=White, score 2/2', async () => {
@@ -513,21 +513,21 @@ describe('POST /api/games/[conversationId]/move (othello)', () => {
   it('401 JSON when no auth (getAuthFromRequest returns null → clean 401)', async () => {
     const res = await MOVE(makeRequest(`/api/games/${CONV}/move`, { method: 'POST', body: {} }), p());
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Nicht autorisiert');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('404 when no active game', async () => {
     gameSessionMock.findFirst.mockResolvedValue(null);
     const res = await MOVE(authedRequest(`/api/games/${CONV}/move`, BLACK, { method: 'POST', body: {} }), p());
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe('Kein aktives Spiel');
+    expect((await res.json()).code).toBe('GAME_NOT_ACTIVE');
   });
 
   it('403 when caller is neither black nor white player', async () => {
     gameSessionMock.findFirst.mockResolvedValue(othelloSession());
     const res = await MOVE(authedRequest(`/api/games/${CONV}/move`, OUTSIDER, { method: 'POST', body: { row: 2, col: 3 } }), p());
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Kein Spielteilnehmer');
+    expect((await res.json()).code).toBe('GAME_NOT_PARTICIPANT');
   });
 
   it('403 when it is not the caller’s turn (turn enforcement)', async () => {
@@ -535,7 +535,7 @@ describe('POST /api/games/[conversationId]/move (othello)', () => {
     gameSessionMock.findFirst.mockResolvedValue(othelloSession({ currentPlayer: 'B' }));
     const res = await MOVE(authedRequest(`/api/games/${CONV}/move`, WHITE, { method: 'POST', body: { row: 2, col: 4 } }), p());
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Nicht am Zug');
+    expect((await res.json()).code).toBe('GAME_NOT_YOUR_TURN');
     expect(gameSessionMock.update).not.toHaveBeenCalled();
   });
 
@@ -543,7 +543,7 @@ describe('POST /api/games/[conversationId]/move (othello)', () => {
     gameSessionMock.findFirst.mockResolvedValue(othelloSession({ currentPlayer: 'B' }));
     const res = await MOVE(authedRequest(`/api/games/${CONV}/move`, BLACK, { method: 'POST', body: {} }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('row und col fehlen');
+    expect((await res.json()).code).toBe('GAME_MOVE_COORDS_REQUIRED');
   });
 
   it('400 on an illegal move', async () => {
@@ -551,7 +551,7 @@ describe('POST /api/games/[conversationId]/move (othello)', () => {
     // (0,0) is not a valid opening othello move
     const res = await MOVE(authedRequest(`/api/games/${CONV}/move`, BLACK, { method: 'POST', body: { row: 0, col: 0 } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Ungültiger Zug');
+    expect((await res.json()).code).toBe('GAME_INVALID_MOVE');
   });
 
   it('happy path: valid B move flips, advances to W, emits game:update', async () => {
@@ -585,7 +585,7 @@ describe('POST /api/games/[conversationId]/move (othello)', () => {
     gameSessionMock.findFirst.mockResolvedValue(othelloSession({ currentPlayer: 'B' }));
     const res = await MOVE(authedRequest(`/api/games/${CONV}/move`, BLACK, { method: 'POST', body: { action: 'pass' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Passen nicht erlaubt — gültige Züge vorhanden');
+    expect((await res.json()).code).toBe('GAME_PASS_NOT_ALLOWED');
   });
 
   it('resign: finishes game, winner = opponent, emits, returns parsed board', async () => {
@@ -628,14 +628,14 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
   it('401 JSON when no auth (getAuthFromRequest returns null → clean 401)', async () => {
     const res = await BG_MOVE(makeRequest(`/api/games/${CONV}/backgammon-move`, { method: 'POST', body: { action: 'roll' } }), p());
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Nicht autorisiert');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('404 when no active backgammon game', async () => {
     gameSessionMock.findFirst.mockResolvedValue(null);
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'roll' } }), p());
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe('Kein aktives Backgammon-Spiel');
+    expect((await res.json()).code).toBe('GAME_NOT_ACTIVE');
   });
 
   it('findFirst is scoped to gameType backgammon + ACTIVE', async () => {
@@ -650,14 +650,14 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession());
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, OUTSIDER, { method: 'POST', body: { action: 'roll' } }), p());
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Kein Spielteilnehmer');
+    expect((await res.json()).code).toBe('GAME_NOT_PARTICIPANT');
   });
 
   it('400 on unknown action', async () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession());
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'frobnicate' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Unbekannte Aktion');
+    expect((await res.json()).code).toBe('GAME_UNKNOWN_ACTION');
   });
 
   it('403 roll when not your turn', async () => {
@@ -665,7 +665,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession(undefined, { currentPlayer: 'B' }));
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, WHITE, { method: 'POST', body: { action: 'roll' } }), p());
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Nicht am Zug');
+    expect((await res.json()).code).toBe('GAME_NOT_YOUR_TURN');
   });
 
   it('roll: deterministic dice via stub → MOVE phase, turnStart snapshot written, emits', async () => {
@@ -711,14 +711,14 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession(s));
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'roll' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Nicht in der Würfel-Phase');
+    expect((await res.json()).code).toBe('GAME_NOT_ROLL_PHASE');
   });
 
   it('400 move when not in MOVE phase', async () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession()); // ROLL phase
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'move', from: 24, to: 21 } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Nicht in der Zug-Phase');
+    expect((await res.json()).code).toBe('GAME_NOT_MOVE_PHASE');
   });
 
   it('400 move when from/to missing', async () => {
@@ -729,7 +729,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession(s));
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'move' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('from und to fehlen');
+    expect((await res.json()).code).toBe('GAME_MOVE_COORDS_REQUIRED');
   });
 
   it('400 move on an invalid from/to', async () => {
@@ -741,7 +741,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     // 24→1 is not reachable with a 3 or 5
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'move', from: 24, to: 1 } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Ungültiger Zug');
+    expect((await res.json()).code).toBe('GAME_INVALID_MOVE');
   });
 
   it('move: valid Black move applies, consumes a die, emits', async () => {
@@ -804,7 +804,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession()); // ROLL
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'resetTurn' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Nichts zum Zurücksetzen');
+    expect((await res.json()).code).toBe('GAME_NOTHING_TO_RESET');
   });
 
   it('400 resetTurn when MOVE phase but no turnStart snapshot', async () => {
@@ -816,7 +816,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession(s));
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'resetTurn' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Kein Zug zum Zurücksetzen');
+    expect((await res.json()).code).toBe('GAME_NO_MOVE_TO_RESET');
   });
 
   it('proposeDouble: 400 when not in ROLL phase', async () => {
@@ -825,14 +825,14 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession(s, { currentPlayer: 'B' }));
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'proposeDouble' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Verdopplung nur vor dem Würfeln');
+    expect((await res.json()).code).toBe('GAME_DOUBLE_BEFORE_ROLL');
   });
 
   it('proposeDouble: 403 when not your turn', async () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession(undefined, { currentPlayer: 'B' }));
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, WHITE, { method: 'POST', body: { action: 'proposeDouble' } }), p());
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Nicht am Zug');
+    expect((await res.json()).code).toBe('GAME_NOT_YOUR_TURN');
   });
 
   it('proposeDouble: 400 when cube owned by the opponent', async () => {
@@ -841,7 +841,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession(s, { currentPlayer: 'B' }));
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'proposeDouble' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Kein Cube-Besitz');
+    expect((await res.json()).code).toBe('GAME_NO_CUBE_OWNERSHIP');
   });
 
   it('proposeDouble: happy path → DOUBLE_PROPOSED, emits', async () => {
@@ -860,7 +860,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession()); // ROLL, nothing proposed
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, WHITE, { method: 'POST', body: { action: 'acceptDouble' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Keine Verdopplung offen');
+    expect((await res.json()).code).toBe('GAME_NO_DOUBLE_PENDING');
   });
 
   it('acceptDouble: 400 when accepting your own proposal', async () => {
@@ -870,7 +870,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession(s));
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'acceptDouble' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Eigene Verdopplung');
+    expect((await res.json()).code).toBe('GAME_OWN_DOUBLE');
   });
 
   it('acceptDouble: happy path → cube doubled & owned by accepter, back to ROLL', async () => {
@@ -930,7 +930,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
       p(),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Backgammon-Zug fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 
   it('endTurn: 400 when valid moves still remain', async () => {
@@ -941,7 +941,7 @@ describe('POST /api/games/[conversationId]/backgammon-move', () => {
     gameSessionMock.findFirst.mockResolvedValue(bgSession(s, { currentPlayer: 'B' }));
     const res = await BG_MOVE(authedRequest(`/api/games/${CONV}/backgammon-move`, BLACK, { method: 'POST', body: { action: 'endTurn' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Noch gültige Züge vorhanden');
+    expect((await res.json()).code).toBe('GAME_MOVES_REMAINING');
   });
 
   it('response never leaks secrets', async () => {

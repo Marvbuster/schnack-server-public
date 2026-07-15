@@ -8,21 +8,19 @@ import {
   hashPassword,
 } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // PATCH: Update own profile
 export async function PATCH(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const body = await request.json();
 
     const updateData: Record<string, unknown> = {};
     if ('name' in body) {
       // name darf nicht leer/null/whitespace sein (non-null Spalte) — sonst 400 statt DB-Constraint-500
       if (typeof body.name !== 'string' || body.name.trim().length === 0) {
-        return NextResponse.json(
-          { error: 'Name darf nicht leer sein' },
-          { status: 400 },
-        );
+        return apiError(request, 'ACCOUNT_NAME_REQUIRED', 400);
       }
       updateData.name = body.name;
     }
@@ -43,9 +41,9 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ data: user });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Profil-Update fehlgeschlagen');
+    return handleRouteError(request, err, 'Profil-Update fehlgeschlagen');
   }
 }
 
@@ -54,8 +52,8 @@ export async function PATCH(request: NextRequest) {
 // Krypto-Material, übergibt Gruppen-Admin-Rollen und anonymisiert die User-Zeile.
 // FKs ohne Cascade (GameSession) bleiben so intakt → "Gelöschter Nutzer".
 export async function DELETE(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const body = await request.json().catch(() => ({}));
@@ -63,15 +61,15 @@ export async function DELETE(request: NextRequest) {
 
     const user = await prisma.user.findUnique({ where: { id: auth.userId } });
     if (!user) {
-      return NextResponse.json({ error: 'Nutzer nicht gefunden' }, { status: 404 });
+      return apiError(request, 'ACCOUNT_USER_NOT_FOUND', 404);
     }
     if (user.isDeleted) {
-      return NextResponse.json({ error: 'Konto bereits gelöscht' }, { status: 410 });
+      return apiError(request, 'ACCOUNT_ALREADY_DELETED', 410);
     }
 
     const passwordOk = await comparePassword(password, user.password);
     if (!passwordOk) {
-      return NextResponse.json({ error: 'Passwort falsch' }, { status: 401 });
+      return apiError(request, 'ACCOUNT_CURRENT_PASSWORD_WRONG', 401);
     }
 
     const userId = auth.userId;
@@ -167,6 +165,6 @@ export async function DELETE(request: NextRequest) {
 
     return NextResponse.json({ data: { success: true } });
   } catch (err) {
-    return handleRouteError(err, 'Konto konnte nicht gelöscht werden');
+    return handleRouteError(request, err, 'Konto konnte nicht gelöscht werden');
   }
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // POST /api/broadcasts/[id]/dismiss — X in der Übersicht (Spec §2, Client).
 // Zwangslese SERVERSEITIG: 409 { error, code: "UNREAD" } wenn readAt == null.
@@ -11,7 +12,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: broadcastId } = await params;
 
     const recipient = await prisma.broadcastRecipient.findUnique({
@@ -20,15 +21,12 @@ export async function POST(
     });
 
     if (!recipient) {
-      return NextResponse.json({ error: 'Ankündigung nicht gefunden' }, { status: 404 });
+      return apiError(request, 'ADMIN_BROADCAST_NOT_FOUND', 404);
     }
 
     // Zwangslese: ungelesene Broadcasts dürfen nicht entfernt werden.
     if (recipient.readAt == null) {
-      return NextResponse.json(
-        { error: 'Ankündigung muss zuerst gelesen werden', code: 'UNREAD' },
-        { status: 409 },
-      );
+      return apiError(request, 'UNREAD', 409);
     }
 
     // Idempotent: bereits entfernt → bestehendes dismissedAt zurückgeben.
@@ -45,8 +43,8 @@ export async function POST(
     return NextResponse.json({ data: { dismissedAt: now } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Ankündigung konnte nicht entfernt werden');
+    return handleRouteError(request, err, 'Ankündigung konnte nicht entfernt werden');
   }
 }

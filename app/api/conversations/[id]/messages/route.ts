@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 import { sendPushToConversation } from '@/lib/push';
 import { handleRouteError, isValidIdentityKey } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // GET: Paginated messages for conversation (cursor-based)
 // Per-Recipient E2E: Returns the requesting user's own ciphertext
@@ -12,7 +13,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
     const { searchParams } = new URL(request.url);
     const before = searchParams.get('before');
@@ -27,7 +28,7 @@ export async function GET(
     // Neugerät = leerer Client-Cache, deshalb darf der Server das Archiv nicht verweigern.
     // Der Schreib-Pfad (POST) bleibt für Ex-Mitglieder gesperrt.
     if (!participant) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'CONV_FORBIDDEN', 403);
     }
 
     // FREEZE (Spec group-join-v2 §6): Ex-Mitglieder (leftAt != null) sehen NUR die
@@ -129,9 +130,9 @@ export async function GET(
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Fehler beim Laden der Nachrichten');
+    return handleRouteError(request, err, 'Fehler beim Laden der Nachrichten');
   }
 }
 
@@ -141,7 +142,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
 
     // Serverseitige Erzwingung (Spec group-join-v2 §6): wer die Gruppe verlassen
@@ -152,10 +153,17 @@ export async function POST(
     });
 
     if (!participant || participant.leftAt) {
-      return NextResponse.json({ error: 'Du bist kein Mitglied dieser Gruppe' }, { status: 403 });
+      return apiError(request, 'GROUP_NOT_MEMBER', 403);
     }
 
     const body = await request.json();
+
+    // System-Nachrichten (contentType 'system') werden AUSSCHLIESSLICH server-seitig erzeugt
+    // (Call-Log, Gruppen-Events — lib/call-log.js, group-Routen). Ein Client darf sie NICHT
+    // senden, sonst könnte ein Gruppenmitglied autoritative System-Bubbles fälschen (Audit #7).
+    if (body.contentType === 'system') {
+      return apiError(request, 'MSG_INVALID_REQUEST', 400);
+    }
 
     const hasRecipients = Array.isArray(body.recipients) && body.recipients.length > 0;
 
@@ -169,10 +177,7 @@ export async function POST(
     if (hasRecipients) {
       for (const r of body.recipients as { senderIdentityKey?: string }[]) {
         if (r.senderIdentityKey != null && !isValidIdentityKey(r.senderIdentityKey)) {
-          return NextResponse.json(
-            { error: 'senderIdentityKey muss ein Base64-kodierter 32-Byte-Pubkey sein' },
-            { status: 400 }
-          );
+          return apiError(request, 'MSG_INVALID_IDENTITY_KEY', 400);
         }
       }
     }
@@ -320,7 +325,8 @@ export async function POST(
     });
     sendPushToConversation(conversationId, auth.userId, {
       title: sender?.name || 'Schnack',
-      body: 'Neue Nachricht',
+      // Body („Neue Nachricht") wird pro Empfänger in dessen gespeicherter
+      // Geräte-Locale gerendert (sendPushToConversation, specs/i18n.md G8/E9).
       conversationId,
       messageId: message.id,
       senderId: auth.userId,
@@ -359,8 +365,8 @@ export async function POST(
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Nachricht konnte nicht gesendet werden');
+    return handleRouteError(request, err, 'Nachricht konnte nicht gesendet werden');
   }
 }

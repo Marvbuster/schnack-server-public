@@ -25,7 +25,6 @@ const decryptMessage = vi.fn();
 vi.mock("../crypto/messages", () => ({
   encryptForRecipients: (...a: unknown[]) => encryptForRecipients(...a),
   decryptMessage: (...a: unknown[]) => decryptMessage(...a),
-  DECRYPT_FALLBACK: "[Nachricht konnte nicht entschlüsselt werden]",
 }));
 
 import { useChatStore } from "./chatStore";
@@ -95,6 +94,59 @@ describe("onIncoming — Unread", () => {
     const mine = { ...incoming("m3", "c1"), senderId: "me" };
     await useChatStore.getState().onIncoming(mine);
     expect(useChatStore.getState().conversations.find((c) => c.id === "c1")?.unreadCount).toBe(0);
+  });
+});
+
+describe("onIncoming — Call-Log-System-Messages (video-calls.md §15)", () => {
+  const callContent = JSON.stringify({
+    kind: "call",
+    callId: "c-uuid",
+    media: "video",
+    outcome: "missed",
+    durationSec: null,
+    endedBy: "caller",
+  });
+
+  it("verarbeitet Call-Log auch mit senderId === me (Caller-Seite, kein onSent-Echo)", async () => {
+    useChatStore.setState({
+      conversations: [conv("c1")],
+      activeId: "c1",
+      pagination: { c1: { hasMore: false, nextCursor: null, loading: false, loaded: true } },
+    });
+    const log = { ...incoming("log1", "c1"), senderId: "me", contentType: "system", content: callContent, senderIdentityKey: null };
+    await useChatStore.getState().onIncoming(log);
+    const msgs = useChatStore.getState().messages["c1"]!;
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]!.body).toEqual({
+      kind: "call",
+      info: { callId: "c-uuid", media: "video", outcome: "missed", durationSec: null, endedBy: "caller" },
+    });
+    expect(msgs[0]!.isMine).toBe(true); // Richtung: Betrachter = Caller → ausgehend
+    expect(decryptMessage).not.toHaveBeenCalled(); // Klartext-JSON, KEIN Decrypt-Versuch
+  });
+
+  it("badged NICHT (kein unreadCount) und emittet weder delivered noch read (§15.2)", async () => {
+    useChatStore.setState({ conversations: [conv("c1", { unreadCount: 2 })], activeId: null });
+    const log = { ...incoming("log2", "c1"), contentType: "system", content: callContent, senderIdentityKey: null };
+    await useChatStore.getState().onIncoming(log);
+    const c1 = useChatStore.getState().conversations.find((c) => c.id === "c1")!;
+    expect(c1.unreadCount).toBe(2); // unverändert — Call-Logs haben keine Receipts
+    expect(c1.lastMessageAt).toBe(log.createdAt); // Chat sortiert trotzdem hoch (§15.2)
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("System-Message ohne call-kind → generischer zentrierter Klartext (Fallback §15.4)", async () => {
+    useChatStore.setState({
+      conversations: [conv("c1")],
+      activeId: "c1",
+      pagination: { c1: { hasMore: false, nextCursor: null, loading: false, loaded: true } },
+    });
+    const sys = { ...incoming("sys1", "c1"), contentType: "system", content: "X ist beigetreten", senderIdentityKey: null };
+    await useChatStore.getState().onIncoming(sys);
+    expect(useChatStore.getState().messages["c1"]![0]!.body).toEqual({
+      kind: "system",
+      text: "X ist beigetreten",
+    });
   });
 });
 

@@ -8,6 +8,13 @@ import dotenv from "dotenv";
 import { PrismaClient } from "@prisma/client";
 import { createRateLimiter, clientIp } from "./lib/rate-limit.js";
 import { joinActiveConversationRooms } from "./lib/socket-rooms.js";
+// 1:1 WebRTC-Call-Signaling (specs/video-calls.md). Beide Module liegen unter
+// lib/ — das Dockerfile-Prod-Stage COPYt lib/ bereits komplett (server.js läuft
+// als rohe Quelle, jeder lokale Import MUSS im Prod-Image liegen).
+import { createCallModule } from "./lib/calls.js";
+import { sendVoipCallPush } from "./lib/push/voip.js";
+// Live-Standort-Relay (specs/location-sharing.md §3) — ebenfalls unter lib/.
+import { createLocationModule } from "./lib/location-live.js";
 
 dotenv.config({ path: '.env.local' });
 
@@ -224,7 +231,7 @@ app.prepare().then(() => {
   global.io = io;
 
   // Auth middleware — verify JWT from handshake
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth?.token
         || socket.handshake.query?.token
@@ -234,6 +241,16 @@ app.prepare().then(() => {
       }
 
       const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+      // Token-Widerruf (Audit #14/#16): Account muss aktiv/existent sein und die tokenVersion
+      // muss stimmen — sonst ist der Socket-Token widerrufen (Passwort-/E-Mail-Change/Deaktivierung).
+      // Alt-Tokens ohne Version (?? 0) matchen den Default 0 (Backward-Compat).
+      const user = await prisma.user.findUnique({
+        where: { id: decoded.userId },
+        select: { isActive: true, isDeleted: true, tokenVersion: true },
+      });
+      if (!user || user.isDeleted || !user.isActive || (decoded.tokenVersion ?? 0) !== user.tokenVersion) {
+        return next(new Error('Invalid token'));
+      }
       socket.data.userId = decoded.userId;
       socket.data.email = decoded.email;
       next();
@@ -281,6 +298,24 @@ app.prepare().then(() => {
     return { platform, apiVersion, appVersion, appBuild, userAgent: ua };
   }
 
+  // --- 1:1 WebRTC-Call-Signaling (specs/video-calls.md §3) -------------------
+  // Server = reiner Relay + Autorisierung + Metadaten. Auth kommt aus dem
+  // io.use-JWT oben (proxy.ts greift für Sockets NICHT). `payload` (E2E-SDP/ICE)
+  // wird NIE geloggt oder persistiert. Offline-Callee → VoIP-Push (§8).
+  const callModule = createCallModule({
+    io,
+    prisma,
+    sendCallPush: (calleeUserId, info) => sendVoipCallPush(prisma, calleeUserId, info),
+    log: slog,
+  });
+  // Backstop-Sweep (§3.5): Ring-Einträge >60 s ohne Answer → "missed".
+  setInterval(() => callModule.sweep(), 15_000).unref();
+
+  // --- Live-Standort-Relay (specs/location-sharing.md §3) --------------------
+  // Blinder, zustandsloser Relay verschlüsselter Ticks — nichts wird
+  // persistiert, `payload` wird nie geloggt.
+  const locationModule = createLocationModule({ io, prisma, log: slog });
+
   // Connection handler
   io.on("connection", async (socket) => {
     const userId = socket.data.userId;
@@ -294,6 +329,12 @@ app.prepare().then(() => {
     // A reconnected socket gets a new id; without this it would only sit in
     // `user:<id>` and miss `message:new` until the client re-emits conversation:join.
     await joinActiveConversationRooms(socket, prisma, userId);
+
+    // Call-Signaling-Handler (call:offer/ringing/answer/ice/reject/cancel/hangup).
+    callModule.attach(socket);
+
+    // Live-Standort-Handler (location:live — ephemerer blinder Relay).
+    locationModule.attach(socket);
 
     // Set online in DB (+ Client-Telemetrie mitschreiben). Conditional-Spread:
     // fehlende Header (z. B. Reconnect ohne UA) überschreiben KEINE bekannten Werte.
@@ -381,7 +422,11 @@ app.prepare().then(() => {
     });
 
     // --- Messages (E2E: server only relays ciphertext) ---
-    socket.on('message:send', (data) => {
+    socket.on('message:send', async (data) => {
+      // Socket-Hygiene (Spec group-join-v2 §6): nur AKTIVE Mitglieder dürfen in den Room
+      // broadcasten — sonst könnte ein Nichtmitglied/Ex-Mitglied bei allen aktiven Membern
+      // eine gefälschte Live-Bubble einblenden (Audit #13/#15). Echter Sende-Pfad ist REST.
+      if (!(await isActiveMember(data.conversationId))) return;
       const message = {
         ...data,
         senderId: userId,
@@ -492,8 +537,10 @@ app.prepare().then(() => {
     // DEPRECATED (specs/chat-messaging-v2.md §3.2): relayed ohne Persistenz.
     // Clients nutzen stattdessen PATCH /api/conversations/[id]/messages/[messageId],
     // der message:edited per-recipient emittiert UND persistiert (isEdited/editedAt).
-    // Handler bleibt vorerst für Alt-Clients stehen.
-    socket.on('message:edit', (data) => {
+    // Handler bleibt vorerst für Alt-Clients stehen — aber mit Membership-Guard (Audit #41):
+    // ohne ihn könnte ein Nichtmitglied fremde Nachrichten im Client-State „editieren"/„löschen".
+    socket.on('message:edit', async (data) => {
+      if (!(await isActiveMember(data.conversationId))) return;
       socket.to(`conversation:${data.conversationId}`).emit('message:edited', {
         messageId: data.messageId,
         content: data.content,
@@ -501,7 +548,8 @@ app.prepare().then(() => {
       });
     });
 
-    socket.on('message:delete', (data) => {
+    socket.on('message:delete', async (data) => {
+      if (!(await isActiveMember(data.conversationId))) return;
       socket.to(`conversation:${data.conversationId}`).emit('message:deleted', {
         messageId: data.messageId,
         conversationId: data.conversationId

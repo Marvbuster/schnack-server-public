@@ -1,0 +1,38 @@
+// call (FR) — satisfies erzwingt Key-Parität mit DE. Register „tu".
+import type { CallMessages } from "../de/call";
+
+export const call = {
+  incoming_audio: "Appel entrant",
+  incoming_video: "Appel vidéo entrant",
+  calling: "Appel en cours…",
+  ringing: "Ça sonne…",
+  connecting: "Connexion…",
+  accept: "Accepter",
+  decline: "Refuser",
+  hangup: "Raccrocher",
+  cancel: "Annuler",
+  mute: "Couper le micro",
+  unmute: "Réactiver le micro",
+  camera_off: "Désactiver la caméra",
+  camera_on: "Activer la caméra",
+  start_audio: "Appeler",
+  start_video: "Démarrer un appel vidéo",
+  unknown: "Inconnu",
+  ended_completed: "Appel terminé",
+  ended_declined: "Appel refusé",
+  ended_busy: "Occupé",
+  ended_missed: "Pas de réponse",
+  ended_missed_incoming: "Appel manqué",
+  ended_failed: "Échec de la connexion",
+  ended_unauthorized: "Appel impossible",
+  ended_unavailable: "Les appels ne sont pas disponibles sur ce serveur",
+  ended_media_denied: "Pas d'accès au micro/à la caméra",
+  // Call-Log-Chat-Bubbles (specs/video-calls.md §15.5) — declined beidseitig identisch (Spec)
+  log_outgoing: "Appel sortant",
+  log_incoming: "Appel entrant",
+  log_missed: "Appel manqué",
+  log_no_answer: "Pas de réponse",
+  log_declined: "Appel refusé",
+  log_declined_incoming: "Appel refusé",
+  log_failed: "Échec de l'appel",
+} satisfies CallMessages;

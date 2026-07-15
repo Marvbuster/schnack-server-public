@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { maskPresence } from '@/lib/privacy';
 import { createGroupInvites } from '@/lib/group-invites';
+import { apiError } from '@/lib/i18n';
 
 // POST: Create group conversation
 //
@@ -14,32 +15,31 @@ import { createGroupInvites } from '@/lib/group-invites';
 // geht nur noch an den Gründer. Leere `participantIds` sind erlaubt (Gruppe startet solo).
 export async function POST(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { name, participantIds } = await request.json();
 
     if (!name?.trim()) {
-      return NextResponse.json({ error: 'Gruppenname erforderlich' }, { status: 400 });
+      return apiError(request, 'GROUP_NAME_REQUIRED', 400);
     }
 
     // Leere/fehlende participantIds sind erlaubt (Solo-Gründung). Nicht-Array degradiert
     // nicht still — malformte Anfrage → 400 (Broadcast-Härtung).
     if (participantIds !== undefined && !Array.isArray(participantIds)) {
-      return NextResponse.json({ error: 'participantIds muss ein Array sein' }, { status: 400 });
+      return apiError(request, 'GROUP_INVALID_REQUEST', 400);
     }
     // Element-Validierung VOR dem conversation.create: Nicht-String-Elemente ließen
     // vorher prisma.user.findMany NACH dem Create werfen → 500 + verwaiste Gruppe.
     if (Array.isArray(participantIds) && participantIds.some((id: unknown) => typeof id !== 'string')) {
-      return NextResponse.json({ error: 'participantIds dürfen nur Strings sein' }, { status: 400 });
+      return apiError(request, 'GROUP_INVALID_REQUEST', 400);
     }
     const requestedIds: string[] = Array.isArray(participantIds) ? participantIds : [];
 
     // Fan-out-DoS begrenzen: jede spätere Nachricht erzeugt N DB-Writes/Socket-Emits/Pushes.
     const MAX_GROUP_PARTICIPANTS = parseInt(process.env.MAX_GROUP_PARTICIPANTS || '256');
     if (requestedIds.length > MAX_GROUP_PARTICIPANTS) {
-      return NextResponse.json(
-        { error: `Maximal ${MAX_GROUP_PARTICIPANTS} Teilnehmer pro Gruppe` },
-        { status: 400 },
-      );
+      return apiError(request, 'GROUP_TOO_MANY_PARTICIPANTS', 400, {
+        max: MAX_GROUP_PARTICIPANTS,
+      });
     }
 
     // Gruppe wird NUR mit dem Gründer (ADMIN) angelegt — initiale Mitglieder werden
@@ -120,8 +120,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: mapped });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Gruppe konnte nicht erstellt werden');
+    return handleRouteError(request, err, 'Gruppe konnte nicht erstellt werden');
   }
 }

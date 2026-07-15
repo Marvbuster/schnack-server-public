@@ -9,7 +9,9 @@
   --bg-elev: rgba(255, 255, 255, 0.07);
   --bg-elev2: rgba(255, 255, 255, 0.13);
   --text: #f2f5f4;
-  --text-dim: #a9b8b3;
+  /* Sekundärtext auf dem farbigen Gradient: weiß-basiert wie in den Apps
+     (textSecondary = white @0.75) — das alte Grün-Grau #a9b8b3 war schlecht lesbar. */
+  --text-dim: rgba(255, 255, 255, 0.75);
   --accent: #00b894;
   --accent-glow: #55d9ba;
   --danger: #ff5c5c;
@@ -541,19 +543,70 @@ body {
   color: var(--danger);
 }
 .tick {
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+}
+.tick svg {
+  display: block;
+}
+/* Farben exakt wie iOS MessageStatusView.swift */
+.tick-sending {
+  color: rgba(255, 255, 255, 0.35);
+}
+.tick-sent {
+  color: rgba(255, 255, 255, 0.5);
+}
+.tick-delivered {
+  color: #fff;
 }
 .tick-read {
-  color: #9fd0ff;
-}
-.bubble.theirs .tick-read {
-  color: var(--accent);
+  color: #f2c440; /* Gold = iOS rgb(0.95, 0.77, 0.25) */
 }
 .typing-indicator {
   font-size: 12px;
   color: var(--text-dim);
   padding: 2px 4px;
   font-style: italic;
+}
+/* ---- System-/Call-Log-Zeilen: zentriert, dezent, keine Sprechblase (video-calls.md §15.4) ---- */
+.system-row {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0;
+}
+.system-bubble {
+  max-width: 80%;
+  padding: 4px 12px;
+  border-radius: 12px;
+  background: var(--bg-elev2);
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  word-break: break-word;
+}
+.system-bubble.call-log {
+  white-space: nowrap;
+}
+/* Lucide-Icon vor Call-Log-Text (Bubble + Listen-Preview): Akzentfarbe, vertikal zentriert. */
+.call-log-icon {
+  color: var(--accent);
+  vertical-align: -2px;
+  margin-right: 6px;
+}
+
+/* Inline-Standort-Fehler (ersetzt window.alert): dezente Pille über dem Composer, klick-verwerfbar. */
+.conv-error-pill {
+  flex-shrink: 0;
+  margin: 0 16px 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 92, 92, 0.14);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
 }
 
 /* ---- Composer ---- */
@@ -751,4 +804,306 @@ body {
   max-width: none;
   max-height: none;
   cursor: zoom-out;
+}
+
+/* --- Sprachumschalter (i18n.md G6) --- */
+.lang-switcher {
+  appearance: none;
+  -webkit-appearance: none;
+  background: color-mix(in srgb, var(--bg-elev) 70%, transparent);
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.lang-switcher:hover {
+  color: var(--text);
+}
+/* Login-Card: dezent oben rechts auf der Karte. */
+.login-card {
+  position: relative;
+}
+.login-lang {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+/* Shell-Footer: neben dem Abmelden-Button. */
+.shell-lang {
+  margin-left: auto;
+}
+
+/* --- 1:1-Anrufe (CallOverlay + Header-Buttons) --- */
+.conv-call-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.conv-call-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px;
+  border: none;
+  border-radius: 10px;
+  color: var(--text);
+}
+.conv-call-btn svg {
+  display: block;
+}
+.conv-call-btn:hover {
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.08);
+}
+.conv-call-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.call-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: #0b0f14;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.call-remote-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+.call-remote-audio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.call-local-video {
+  position: absolute;
+  right: 16px;
+  bottom: 110px;
+  width: 200px;
+  max-width: 28vw;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #000;
+  z-index: 2002;
+}
+.call-local-video.mirrored {
+  transform: scaleX(-1);
+}
+.call-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  z-index: 2001;
+}
+.call-topbar {
+  position: absolute;
+  top: 18px;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  z-index: 2001;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+.call-name {
+  font-size: 22px;
+  font-weight: 600;
+  color: #fff;
+}
+.call-status {
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.7);
+  font-variant-numeric: tabular-nums;
+}
+.call-controls {
+  position: absolute;
+  bottom: 32px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  z-index: 2003;
+}
+.call-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 12px 22px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.14);
+  transition: background 0.15s ease;
+}
+.call-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+.call-btn-accept {
+  background: #1fa855;
+}
+.call-btn-accept:hover {
+  background: #23c063;
+}
+.call-btn-hangup {
+  background: #d64545;
+}
+.call-btn-hangup:hover {
+  background: #e75a5a;
+}
+.call-btn-toggle.active {
+  background: rgba(255, 255, 255, 0.45);
+  color: #0b0f14;
+}
+
+/* ---- Standort-Sharing (specs/location-sharing.md §4) ---- */
+/* Karten-Bubble: 240×150-Mini-Karte (wie iOS LocationBubbleView), Pin, optionales Label. */
+.bubble.location {
+  padding: 6px;
+}
+.location-bubble {
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.location-map-wrap {
+  position: relative;
+  width: 240px;
+  height: 150px;
+  border-radius: 12px;
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--bg-elev2);
+}
+.location-map {
+  width: 100%;
+  height: 100%;
+}
+/* Klick-Fänger über der interaktionslosen Leaflet-Karte (Tap → große Karte im neuen Tab). */
+.location-map-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 500;
+}
+.location-pin {
+  background: none;
+  border: none;
+}
+.location-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  padding: 0 4px;
+}
+.location-live-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 4px 2px;
+}
+.location-live-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.location-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: location-live-blink 2s step-end infinite;
+}
+@keyframes location-live-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.location-live-badge {
+  color: var(--danger);
+  font-weight: 600;
+}
+.location-live-until {
+  color: var(--text-dim);
+}
+.location-live-ended {
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 0 4px 2px;
+}
+.location-stop-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  cursor: pointer;
+}
+.location-stop-btn:hover {
+  background: color-mix(in srgb, var(--danger) 25%, transparent);
+}
+/* Composer: Standort-Menü über dem MapPin-Button. */
+.composer-location {
+  position: relative;
+  flex-shrink: 0;
+}
+.composer-location .composer-attach {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.location-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 220px;
+  background: var(--bg-elev2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 100;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.location-menu-item {
+  border: none;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.location-menu-item:hover {
+  background: var(--bg-elev);
+}
+.location-menu-caption {
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 6px 10px 2px;
+}
+/* Call-PiP: klickbar zum Groß/Klein-Tausch (nur wenn beide Seiten Video liefern). */
+.call-local-video.swappable {
+  cursor: pointer;
 }

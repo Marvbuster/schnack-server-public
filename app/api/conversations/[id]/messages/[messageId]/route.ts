@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 import { handleRouteError, isValidIdentityKey } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // Edit-Fenster (specs/chat-messaging-v2.md §3.1): nur der Absender, nur
 // innerhalb von 10 Minuten nach createdAt (Server-Uhr maßgeblich).
@@ -24,37 +25,31 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string; messageId: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId, messageId } = await params;
 
     // IDOR-Guard: Message muss existieren UND zu dieser Conversation gehören.
     const message = await prisma.message.findUnique({ where: { id: messageId } });
     if (!message || message.conversationId !== conversationId) {
-      return NextResponse.json({ error: 'Nachricht nicht gefunden' }, { status: 404 });
+      return apiError(request, 'MSG_NOT_FOUND', 404);
     }
 
     if (message.senderId !== auth.userId) {
-      return NextResponse.json(
-        { error: 'Nur der Absender kann Nachrichten bearbeiten' },
-        { status: 403 },
-      );
+      return apiError(request, 'MSG_EDIT_FORBIDDEN', 403);
     }
 
     if (Date.now() - message.createdAt.getTime() >= EDIT_WINDOW_MS) {
-      return NextResponse.json({ error: 'Bearbeitungszeitraum abgelaufen' }, { status: 403 });
+      return apiError(request, 'MSG_EDIT_WINDOW_EXPIRED', 403);
     }
 
     if (message.isDeleted || message.type !== 'TEXT' || message.contentType === 'system') {
-      return NextResponse.json(
-        { error: 'Nachricht kann nicht bearbeitet werden' },
-        { status: 400 },
-      );
+      return apiError(request, 'MSG_NOT_EDITABLE', 400);
     }
 
     const body = await request.json();
     const recipients = body?.recipients as EditRecipient[] | undefined;
     if (!Array.isArray(recipients) || recipients.length === 0) {
-      return NextResponse.json({ error: 'recipients Array erforderlich' }, { status: 400 });
+      return apiError(request, 'MSG_INVALID_REQUEST', 400);
     }
 
     // Shape-Guard (Spec §3.1): userId + content müssen pro Element Strings sein.
@@ -62,17 +57,11 @@ export async function PATCH(
     // führen — Prisma ignoriert undefined im where und updateMany träfe ALLE Rows.
     for (const r of recipients) {
       if (typeof r?.userId !== 'string' || typeof r?.content !== 'string') {
-        return NextResponse.json(
-          { error: 'recipients[]: userId und content müssen Strings sein' },
-          { status: 400 },
-        );
+        return apiError(request, 'MSG_INVALID_REQUEST', 400);
       }
       // Format-Guard wie in der Send-Route (specs/e2e-multidevice-history.md §3.2).
       if (r.senderIdentityKey != null && !isValidIdentityKey(r.senderIdentityKey)) {
-        return NextResponse.json(
-          { error: 'senderIdentityKey muss ein Base64-kodierter 32-Byte-Pubkey sein' },
-          { status: 400 },
-        );
+        return apiError(request, 'MSG_INVALID_IDENTITY_KEY', 400);
       }
     }
 
@@ -129,9 +118,9 @@ export async function PATCH(
     return NextResponse.json({ data: { id: messageId, isEdited: true, editedAt } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Nachricht konnte nicht bearbeitet werden');
+    return handleRouteError(request, err, 'Nachricht konnte nicht bearbeitet werden');
   }
 }
 
@@ -147,19 +136,16 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; messageId: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId, messageId } = await params;
 
     const message = await prisma.message.findUnique({ where: { id: messageId } });
     if (!message || message.conversationId !== conversationId) {
-      return NextResponse.json({ error: 'Nachricht nicht gefunden' }, { status: 404 });
+      return apiError(request, 'MSG_NOT_FOUND', 404);
     }
 
     if (message.senderId !== auth.userId) {
-      return NextResponse.json(
-        { error: 'Nur der Absender kann Nachrichten löschen' },
-        { status: 403 },
-      );
+      return apiError(request, 'MSG_DELETE_FORBIDDEN', 403);
     }
 
     const deletedAt = new Date();
@@ -205,8 +191,8 @@ export async function DELETE(
     return NextResponse.json({ data: { id: messageId, isDeleted: true, deletedAt } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Nachricht konnte nicht gelöscht werden');
+    return handleRouteError(request, err, 'Nachricht konnte nicht gelöscht werden');
   }
 }

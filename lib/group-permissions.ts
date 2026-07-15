@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import type { ErrorCode } from '@/lib/i18n';
 
 /**
  * Rollen-Hierarchie für Gruppen (Conversations mit type='GROUP').
@@ -24,12 +25,12 @@ export function rankOf(role: string): number {
 
 export type GroupPermission =
   | { ok: true; role: GroupRoleName }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; code: ErrorCode };
 
 /**
  * Prüft, dass `userId` aktives Mitglied der Gruppe ist UND seine Rolle mindestens
- * `minRole` erreicht. Gibt bei Erfolg die Rolle zurück, sonst ein {status,error}-Objekt
- * (Route gibt es direkt als NextResponse aus — passt zum bestehenden Inline-Stil).
+ * `minRole` erreicht. Gibt bei Erfolg die Rolle zurück, sonst ein {status,code}-Objekt
+ * (i18n-Contract, specs/api-error-codes.md §1 — die Route macht daraus `apiError()`).
  */
 export async function checkGroupRole(
   conversationId: string,
@@ -41,10 +42,10 @@ export async function checkGroupRole(
   });
 
   if (!participant || participant.leftAt) {
-    return { ok: false, status: 403, error: 'Kein Zugriff' };
+    return { ok: false, status: 403, code: 'CONV_FORBIDDEN' };
   }
   if (rankOf(participant.role) < GROUP_ROLE_RANK[minRole]) {
-    return { ok: false, status: 403, error: 'Keine Berechtigung für diese Aktion' };
+    return { ok: false, status: 403, code: 'GROUP_FORBIDDEN' };
   }
   return { ok: true, role: participant.role as GroupRoleName };
 }

@@ -267,7 +267,7 @@ describe('POST /api/games/[conversationId]/schnake-move', () => {
     const res = await SCHNAKE_MOVE(
       makeRequest(`/api/games/${CONV}/schnake-move`, { method: 'POST', body: { action: 'resign' } }), p());
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Nicht autorisiert');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('404 when no active schnake game', async () => {
@@ -275,7 +275,7 @@ describe('POST /api/games/[conversationId]/schnake-move', () => {
     const res = await SCHNAKE_MOVE(
       authedRequest(`/api/games/${CONV}/schnake-move`, BLACK, { method: 'POST', body: { action: 'resign' } }), p());
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe('Kein aktives Schnake-Spiel');
+    expect((await res.json()).code).toBe('GAME_NOT_ACTIVE');
   });
 
   it('findFirst is scoped to gameType schnake + ACTIVE', async () => {
@@ -292,7 +292,7 @@ describe('POST /api/games/[conversationId]/schnake-move', () => {
     const res = await SCHNAKE_MOVE(
       authedRequest(`/api/games/${CONV}/schnake-move`, OUTSIDER, { method: 'POST', body: { action: 'resign' } }), p());
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Kein Spielteilnehmer');
+    expect((await res.json()).code).toBe('GAME_NOT_PARTICIPANT');
   });
 
   it('400 on unknown action', async () => {
@@ -300,7 +300,7 @@ describe('POST /api/games/[conversationId]/schnake-move', () => {
     const res = await SCHNAKE_MOVE(
       authedRequest(`/api/games/${CONV}/schnake-move`, BLACK, { method: 'POST', body: { action: 'frobnicate' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Unbekannte Aktion');
+    expect((await res.json()).code).toBe('GAME_UNKNOWN_ACTION');
   });
 
   it('submitRun: replays Vektor A → authoritative score 15, WAITING (only one run)', async () => {
@@ -416,7 +416,7 @@ describe('POST /api/games/[conversationId]/schnake-move', () => {
         method: 'POST', body: { action: 'submitRun', ...RUN_A },
       }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Run bereits eingetragen');
+    expect((await res.json()).code).toBe('GAME_RUN_ALREADY_SUBMITTED');
     expect(gameSessionMock.update).not.toHaveBeenCalled();
   });
 
@@ -428,7 +428,7 @@ describe('POST /api/games/[conversationId]/schnake-move', () => {
         body: { action: 'submitRun', moves: [{ t: 1, d: 'L' }], end: { t: 5, cause: 'cashOut' } },
       }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Ungültiges Move-Log');
+    expect((await res.json()).code).toBe('GAME_INVALID_MOVE_LOG');
     expect(gameSessionMock.update).not.toHaveBeenCalled();
   });
 
@@ -460,7 +460,7 @@ describe('POST /api/games/[conversationId]/schnake-move', () => {
     const res = await SCHNAKE_MOVE(
       authedRequest(`/api/games/${CONV}/schnake-move`, BLACK, { method: 'POST', body: { action: 'resign' } }), p());
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Run bereits eingetragen');
+    expect((await res.json()).code).toBe('GAME_RUN_ALREADY_SUBMITTED');
   });
 
   it('500 + generic message on malformed JSON body', async () => {
@@ -468,7 +468,7 @@ describe('POST /api/games/[conversationId]/schnake-move', () => {
     const res = await SCHNAKE_MOVE(
       makeRequest(`/api/games/${CONV}/schnake-move`, { method: 'POST', authUserId: BLACK, body: MALFORMED_BODY }), p());
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Schnake-Zug fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 
   it('response never leaks secrets', async () => {

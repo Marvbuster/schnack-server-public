@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
+import { apiError } from '@/lib/i18n';
 import { initialBoard, getScore } from '@/lib/game/othello';
 import { initialState as backgammonInitialState } from '@/lib/game/backgammon';
 import { initialBoardData as schnakeInitialBoardData } from '@/lib/game/schnake';
 
 // GET /api/games/{conversationId} — Aktives Spiel holen
 export async function GET(request: NextRequest, { params }: { params: Promise<{ conversationId: string }> }) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Nicht autorisiert' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   const { conversationId } = await params;
 
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const participant = await prisma.conversationParticipant.findFirst({
     where: { conversationId, userId: auth.userId, leftAt: null },
   });
-  if (!participant) return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+  if (!participant) return apiError(request, 'GAME_NO_ACCESS', 403);
 
   const session = await prisma.gameSession.findFirst({
     where: { conversationId, status: 'ACTIVE' },
@@ -37,26 +38,26 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
 // POST /api/games/{conversationId} — Spiel erstellen
 export async function POST(request: NextRequest, { params }: { params: Promise<{ conversationId: string }> }) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Nicht autorisiert' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   const { conversationId } = await params;
   const body = await request.json();
   const { inviteMessageId, gameType = 'othello' } = body;
 
   if (!inviteMessageId) {
-    return NextResponse.json({ error: 'inviteMessageId fehlt' }, { status: 400 });
+    return apiError(request, 'GAME_INVITE_MESSAGE_REQUIRED', 400);
   }
 
   if (gameType !== 'othello' && gameType !== 'backgammon' && gameType !== 'schnake') {
-    return NextResponse.json({ error: 'Ungültiger gameType' }, { status: 400 });
+    return apiError(request, 'GAME_INVALID_TYPE', 400);
   }
 
   // Teilnehmer-Check
   const participant = await prisma.conversationParticipant.findFirst({
     where: { conversationId, userId: auth.userId, leftAt: null },
   });
-  if (!participant) return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+  if (!participant) return apiError(request, 'GAME_NO_ACCESS', 403);
 
   // Initial-Board vorbereiten (pure, kein DB-Zugriff — bewusst vor der Transaktion)
   let boardData: any;
@@ -165,13 +166,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   });
 
   if (outcome.kind === 'conflict') {
-    return NextResponse.json(
-      { error: 'In diesem Chat läuft bereits ein Spiel', code: 'GAME_ALREADY_ACTIVE' },
-      { status: 409 },
-    );
+    return apiError(request, 'GAME_ALREADY_ACTIVE', 409);
   }
   if (outcome.kind === 'invite-missing') {
-    return NextResponse.json({ error: 'Invite-Message nicht gefunden' }, { status: 404 });
+    return apiError(request, 'GAME_INVITE_NOT_FOUND', 404);
   }
   if (outcome.kind === 'existing') {
     const s = outcome.session;

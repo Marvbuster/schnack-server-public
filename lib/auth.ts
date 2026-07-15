@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { NextRequest } from 'next/server';
+import { assertSessionValid } from '@/lib/session-guard';
 import { logger } from '@/lib/logger';
 import { captureClientTelemetry } from '@/lib/client-telemetry';
 
@@ -18,6 +19,9 @@ const ACCESS_TTL = parseInt(process.env.JWT_ACCESS_TTL || '3600');
 export interface JwtPayload {
   userId: string;
   email: string;
+  // Token-Widerruf (Audit #14/#16): Version zum Zeitpunkt der Ausstellung. Fehlt sie
+  // (Alt-Token von vor diesem Release), wird sie als 0 behandelt (Backward-Compat).
+  tokenVersion?: number;
 }
 
 export interface AuthUser {
@@ -50,19 +54,16 @@ export function verifyAccessToken(token: string): JwtPayload {
 
 // MARK: - Request Auth
 
-export function getAuthFromRequest(request: NextRequest): AuthUser | null {
+export async function getAuthFromRequest(request: NextRequest): Promise<AuthUser | null> {
   const authHeader = request.headers.get('Authorization');
   if (!authHeader?.startsWith('Bearer ')) {
     return null;
   }
 
   const token = authHeader.slice(7);
+  let decoded: JwtPayload;
   try {
-    const decoded = verifyAccessToken(token);
-    // Fire-and-forget Client-Telemetrie (throttled) — rückwärts-Sicht auf Alt-Clients
-    // über den REST-Weg (iOS-Build/Plattform aus UA, X-API-Version als Alters-Indikator).
-    captureClientTelemetry(request, decoded.userId);
-    return { userId: decoded.userId, email: decoded.email };
+    decoded = verifyAccessToken(token);
   } catch (err: any) {
     const path = request.nextUrl?.pathname || '?';
     if (err?.name === 'TokenExpiredError') {
@@ -72,10 +73,23 @@ export function getAuthFromRequest(request: NextRequest): AuthUser | null {
     }
     return null;
   }
+
+  // Token-Widerruf (Audit #14/#16): der Account muss existieren, aktiv/nicht gelöscht sein und
+  // die tokenVersion muss zur DB passen — sonst ist der Token widerrufen. Über den session-guard-
+  // Seam (zentral in Tests stubbar).
+  if (!(await assertSessionValid(decoded.userId, decoded.tokenVersion))) {
+    logger.auth(`Token revoked → 401 ${request.nextUrl?.pathname || '?'}`);
+    return null;
+  }
+
+  // Fire-and-forget Client-Telemetrie (throttled) — rückwärts-Sicht auf Alt-Clients
+  // über den REST-Weg (iOS-Build/Plattform aus UA, X-API-Version als Alters-Indikator).
+  captureClientTelemetry(request, decoded.userId);
+  return { userId: decoded.userId, email: decoded.email };
 }
 
-export function requireAuth(request: NextRequest): AuthUser {
-  const user = getAuthFromRequest(request);
+export async function requireAuth(request: NextRequest): Promise<AuthUser> {
+  const user = await getAuthFromRequest(request);
   if (!user) {
     throw new Error('Unauthorized');
   }

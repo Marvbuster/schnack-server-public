@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { maskPresence } from '@/lib/privacy';
+import { apiError } from '@/lib/i18n';
 
 // Direkt-Add ENTFERNT (Spec group-join-v2 §0/§2 — wie zuvor die „Gruppe löschen"-Route):
 // Mitgliedschaft entsteht NUR durch Zustimmung. Das Hinzufügen läuft jetzt über
@@ -14,7 +15,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
 
     // Nur-Lese-Archiv (Spec group-join-v2 §6): Ex-Mitglieder dürfen die Mitgliederliste
@@ -24,7 +25,7 @@ export async function GET(
     });
 
     if (!participant) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'CONV_FORBIDDEN', 403);
     }
 
     // SNAPSHOT-NÄHERUNG (Spec group-join-v2 §6): Ein Ex-Mitglied sieht nur Teilnehmer,
@@ -64,6 +65,6 @@ export async function GET(
 
     return NextResponse.json({ data });
   } catch {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return apiError(request, 'AUTH_UNAUTHORIZED', 401);
   }
 }

@@ -2,17 +2,19 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError, isSingleEmoji } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 /**
  * Reaktionen (specs/chat-messaging-v2.md §5) — EINE Reaction pro User pro
  * Message. Emojis sind Klartext-Metadaten (bewusst NICHT E2E). Kein Push,
  * kein unreadCount, kein lastMessageAt-Update.
  *
- * Gemeinsame Guards für POST + DELETE:
- *  403 "Kein Zugriff"              — kein aktiver Teilnehmer (keine Row oder leftAt != null)
- *  404 "Nachricht nicht gefunden"  — Message fehlt oder gehört nicht zu dieser Conversation (IDOR)
+ * Gemeinsame Guards für POST + DELETE (i18n-Contract, specs/api-error-codes.md §1):
+ *  403 CONV_FORBIDDEN — kein aktiver Teilnehmer (keine Row oder leftAt != null)
+ *  404 MSG_NOT_FOUND  — Message fehlt oder gehört nicht zu dieser Conversation (IDOR)
  */
 async function guardAccess(
+  request: NextRequest,
   conversationId: string,
   messageId: string,
   userId: string,
@@ -24,7 +26,7 @@ async function guardAccess(
     where: { conversationId_userId: { conversationId, userId } },
   });
   if (!participant || participant.leftAt) {
-    return { ok: false, res: NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 }) };
+    return { ok: false, res: apiError(request, 'CONV_FORBIDDEN', 403) };
   }
 
   const message = await prisma.message.findUnique({
@@ -32,10 +34,7 @@ async function guardAccess(
     select: { conversationId: true, isDeleted: true, contentType: true },
   });
   if (!message || message.conversationId !== conversationId) {
-    return {
-      ok: false,
-      res: NextResponse.json({ error: 'Nachricht nicht gefunden' }, { status: 404 }),
-    };
+    return { ok: false, res: apiError(request, 'MSG_NOT_FOUND', 404) };
   }
 
   return { ok: true, message };
@@ -65,23 +64,20 @@ export async function POST(
   { params }: { params: Promise<{ id: string; messageId: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId, messageId } = await params;
 
-    const guard = await guardAccess(conversationId, messageId, auth.userId);
+    const guard = await guardAccess(request, conversationId, messageId, auth.userId);
     if (!guard.ok) return guard.res;
 
     if (guard.message.isDeleted || guard.message.contentType === 'system') {
-      return NextResponse.json(
-        { error: 'Auf diese Nachricht kann nicht reagiert werden' },
-        { status: 400 },
-      );
+      return apiError(request, 'MSG_NOT_REACTABLE', 400);
     }
 
     const body = await request.json();
     const emoji = body?.emoji;
     if (!isSingleEmoji(emoji)) {
-      return NextResponse.json({ error: 'emoji muss ein einzelnes Emoji sein' }, { status: 400 });
+      return apiError(request, 'MSG_INVALID_EMOJI', 400);
     }
 
     await prisma.messageReaction.upsert({
@@ -101,9 +97,9 @@ export async function POST(
     return NextResponse.json({ data: { messageId, userId: auth.userId, emoji } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Reaktion konnte nicht gespeichert werden');
+    return handleRouteError(request, err, 'Reaktion konnte nicht gespeichert werden');
   }
 }
 
@@ -113,10 +109,10 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; messageId: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId, messageId } = await params;
 
-    const guard = await guardAccess(conversationId, messageId, auth.userId);
+    const guard = await guardAccess(request, conversationId, messageId, auth.userId);
     if (!guard.ok) return guard.res;
 
     const { count } = await prisma.messageReaction.deleteMany({
@@ -135,8 +131,8 @@ export async function DELETE(
     return NextResponse.json({ data: { success: true } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Reaktion konnte nicht entfernt werden');
+    return handleRouteError(request, err, 'Reaktion konnte nicht entfernt werden');
   }
 }

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { checkGroupRole, rankOf } from '@/lib/group-permissions';
+import { apiError } from '@/lib/i18n';
 
 // DELETE: Remove member from group
 export async function DELETE(
@@ -10,7 +11,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; uid: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId, uid: targetUserId } = await params;
 
     const conversation = await prisma.conversation.findUnique({
@@ -18,17 +19,17 @@ export async function DELETE(
     });
 
     if (!conversation || conversation.type !== 'GROUP') {
-      return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
+      return apiError(request, 'GROUP_NOT_FOUND', 404);
     }
 
     // Permission: Admin ODER Moderator dürfen entfernen
     const perm = await checkGroupRole(conversationId, auth.userId, 'MODERATOR');
     if (!perm.ok) {
-      return NextResponse.json({ error: perm.error }, { status: perm.status });
+      return apiError(request, perm.code, perm.status);
     }
 
     if (targetUserId === auth.userId) {
-      return NextResponse.json({ error: 'Verwende /leave um die Gruppe zu verlassen' }, { status: 400 });
+      return apiError(request, 'GROUP_USE_LEAVE', 400);
     }
 
     // Check target is member
@@ -37,13 +38,13 @@ export async function DELETE(
     });
 
     if (!target || target.leftAt) {
-      return NextResponse.json({ error: 'Nutzer ist kein Mitglied' }, { status: 404 });
+      return apiError(request, 'GROUP_TARGET_NOT_MEMBER', 404);
     }
 
     // Ziel-Rang-Guard: nur Mitglieder mit STRIKT niedrigerem Rang entfernbar
     // (Moderator → nur MEMBER; Admin → MEMBER+MODERATOR; ein ADMIN ist nie entfernbar).
     if (rankOf(perm.role) <= rankOf(target.role)) {
-      return NextResponse.json({ error: 'Keine Berechtigung für dieses Mitglied' }, { status: 403 });
+      return apiError(request, 'GROUP_INSUFFICIENT_RANK', 403);
     }
 
     await prisma.conversationParticipant.update({
@@ -76,9 +77,9 @@ export async function DELETE(
     return NextResponse.json({ data: { success: true } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Mitglied konnte nicht entfernt werden');
+    return handleRouteError(request, err, 'Mitglied konnte nicht entfernt werden');
   }
 }
 
@@ -88,18 +89,18 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string; uid: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId, uid: targetUserId } = await params;
     const { role } = await request.json();
 
     if (!['ADMIN', 'MODERATOR', 'MEMBER'].includes(role)) {
-      return NextResponse.json({ error: 'Rolle muss ADMIN, MODERATOR oder MEMBER sein' }, { status: 400 });
+      return apiError(request, 'GROUP_INVALID_ROLE', 400);
     }
 
     // Rollen vergeben/ändern (inkl. Moderator ernennen/absetzen) darf NUR ein Admin.
     const perm = await checkGroupRole(conversationId, auth.userId, 'ADMIN');
     if (!perm.ok) {
-      return NextResponse.json({ error: perm.error }, { status: perm.status });
+      return apiError(request, perm.code, perm.status);
     }
 
     const target = await prisma.conversationParticipant.findUnique({
@@ -107,7 +108,7 @@ export async function PATCH(
     });
 
     if (!target || target.leftAt) {
-      return NextResponse.json({ error: 'Nutzer ist kein Mitglied' }, { status: 404 });
+      return apiError(request, 'GROUP_TARGET_NOT_MEMBER', 404);
     }
 
     // Gründer-Schutz: der Gruppen-Gründer bleibt IMMER Admin — auch ein Admin kann ihn
@@ -117,7 +118,7 @@ export async function PATCH(
       select: { createdBy: true },
     });
     if (conv?.createdBy === targetUserId && role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Der Gründer bleibt Admin' }, { status: 403 });
+      return apiError(request, 'GROUP_FOUNDER_STAYS_ADMIN', 403);
     }
 
     // Letzter-Admin-Schutz: einen ADMIN nicht degradieren, wenn er der einzige ist.
@@ -126,7 +127,7 @@ export async function PATCH(
         where: { conversationId, leftAt: null, role: 'ADMIN' },
       });
       if (adminCount <= 1) {
-        return NextResponse.json({ error: 'Mindestens ein Admin erforderlich' }, { status: 400 });
+        return apiError(request, 'GROUP_LAST_ADMIN', 400);
       }
     }
 
@@ -161,8 +162,8 @@ export async function PATCH(
     return NextResponse.json({ data: { success: true } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Rolle konnte nicht geändert werden');
+    return handleRouteError(request, err, 'Rolle konnte nicht geändert werden');
   }
 }

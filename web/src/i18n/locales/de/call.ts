@@ -1,0 +1,38 @@
+// call — 1:1-Anrufe (Overlay, Header-Buttons, End-Status). DE = SSOT.
+export const call = {
+  incoming_audio: "Eingehender Anruf",
+  incoming_video: "Eingehender Videoanruf",
+  calling: "Rufe an…",
+  ringing: "Klingelt…",
+  connecting: "Verbinde…",
+  accept: "Annehmen",
+  decline: "Ablehnen",
+  hangup: "Auflegen",
+  cancel: "Abbrechen",
+  mute: "Stummschalten",
+  unmute: "Stummschaltung aufheben",
+  camera_off: "Kamera ausschalten",
+  camera_on: "Kamera einschalten",
+  start_audio: "Anrufen",
+  start_video: "Videoanruf starten",
+  unknown: "Unbekannt",
+  ended_completed: "Anruf beendet",
+  ended_declined: "Anruf abgelehnt",
+  ended_busy: "Besetzt",
+  ended_missed: "Nicht erreicht",
+  ended_missed_incoming: "Verpasster Anruf",
+  ended_failed: "Verbindung fehlgeschlagen",
+  ended_unauthorized: "Anruf nicht möglich",
+  ended_unavailable: "Anrufe sind auf diesem Server nicht verfügbar",
+  ended_media_denied: "Kein Zugriff auf Mikrofon/Kamera",
+  // Call-Log-Chat-Bubbles (specs/video-calls.md §15.5)
+  log_outgoing: "Ausgehender Anruf",
+  log_incoming: "Eingehender Anruf",
+  log_missed: "Verpasster Anruf",
+  log_no_answer: "Nicht erreicht",
+  log_declined: "Anruf abgelehnt",
+  log_declined_incoming: "Abgelehnter Anruf",
+  log_failed: "Anruf fehlgeschlagen",
+} as const;
+
+export type CallMessages = Record<keyof typeof call, string>;

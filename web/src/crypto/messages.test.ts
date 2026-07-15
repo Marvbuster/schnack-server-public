@@ -15,7 +15,6 @@ import {
   encryptForRecipients,
   encryptForRecipientsWithMedia,
   generateMediaKey,
-  DECRYPT_FALLBACK,
 } from "./messages";
 import { derivePublicKey, getSessionKey } from "./ecdh";
 import { b64encode } from "./base64";
@@ -116,9 +115,9 @@ describe("decryptMessage", () => {
     expect(fetchBundle).toHaveBeenCalledWith("other");
   });
 
-  it("Fallback-String bei kaputtem Ciphertext (senderIdentityKey autoritativ)", async () => {
+  it("null bei kaputtem Ciphertext (senderIdentityKey autoritativ, sprach-neutral)", async () => {
     const msg = buildMessage(b64encode(new Uint8Array(40)), otherPubB64);
-    expect(await decryptMessage(msg, mefPriv)).toBe(DECRYPT_FALLBACK);
+    expect(await decryptMessage(msg, mefPriv)).toBeNull();
   });
 
   it("Refetch-on-Fail: EIN Retry via invalidateBundle", async () => {

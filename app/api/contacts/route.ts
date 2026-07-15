@@ -4,11 +4,12 @@ import { getAuthFromRequest, normalizeEmail } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { USER_MINI_SELECT, mapContactEntry, type UserMini } from '@/lib/contacts';
 import { maskPresence } from '@/lib/privacy';
+import { apiError } from '@/lib/i18n';
 
 // GET: List accepted contacts
 export async function GET(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const contacts = await prisma.contact.findMany({
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ data });
   } catch (err) {
-    return handleRouteError(err, 'Kontakte konnten nicht geladen werden');
+    return handleRouteError(request, err, 'Kontakte konnten nicht geladen werden');
   }
 }
 
@@ -37,8 +38,8 @@ export async function GET(request: NextRequest) {
 //   - either side blocked             → 403
 //   - otherwise                       → create PENDING, emit contact:request
 export async function POST(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const { email, userId: contactUserId } = await request.json();
@@ -56,16 +57,16 @@ export async function POST(request: NextRequest) {
         select: { ...USER_MINI_SELECT, isDeleted: true },
       });
     } else {
-      return NextResponse.json({ error: 'Email oder userId erforderlich' }, { status: 400 });
+      return apiError(request, 'CONTACT_IDENTIFIER_REQUIRED', 400);
     }
 
     // Tombstoned (gelöschte) User sind für andere unsichtbar (Compliance §3).
     if (!targetUser || targetUser.isDeleted) {
-      return NextResponse.json({ error: 'Nutzer nicht gefunden' }, { status: 404 });
+      return apiError(request, 'CONTACT_USER_NOT_FOUND', 404);
     }
 
     if (targetUser.id === auth.userId) {
-      return NextResponse.json({ error: 'Kann sich nicht selbst als Kontakt hinzufügen' }, { status: 400 });
+      return apiError(request, 'CONTACT_SELF_ADD', 400);
     }
 
     const { isDeleted: _isDeleted, ...target } = targetUser as UserMini & { isDeleted: boolean };
@@ -81,7 +82,7 @@ export async function POST(request: NextRequest) {
 
     // Block guard (orthogonal to status): either side blocked → no new request.
     if (myRow?.isBlocked || theirRow?.isBlocked) {
-      return NextResponse.json({ error: 'Kontaktanfrage nicht möglich' }, { status: 403 });
+      return apiError(request, 'CONTACT_REQUEST_NOT_POSSIBLE', 403);
     }
 
     const io = (globalThis as any).io;
@@ -89,7 +90,7 @@ export async function POST(request: NextRequest) {
     // Already related from my side.
     if (myRow) {
       if (myRow.status === 'ACCEPTED') {
-        return NextResponse.json({ error: 'Kontakt besteht bereits' }, { status: 409 });
+        return apiError(request, 'CONTACT_ALREADY_EXISTS', 409);
       }
       // Outgoing PENDING already exists → idempotent.
       return NextResponse.json({ data: mapContactEntry(myRow, target) });
@@ -149,6 +150,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ data: mapContactEntry(created, target) });
   } catch (err) {
-    return handleRouteError(err, 'Kontakt konnte nicht hinzugefügt werden');
+    return handleRouteError(request, err, 'Kontakt konnte nicht hinzugefügt werden');
   }
 }

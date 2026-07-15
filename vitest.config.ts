@@ -14,6 +14,10 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // Globaler Stub des Token-Widerruf-Seams (assertSessionValid → "gültig"), damit der neue
+    // Per-Request-DB-Check nicht in jeden lokalen prisma-Mock läuft. Reale Logik + Bump/Revoke:
+    // __tests__/session-revocation.test.ts.
+    setupFiles: ['./__tests__/setup.ts'],
     // web/ ist der eigenständige Vite/React-Web-Messenger mit eigener Vitest-Suite
     // (cd web && npm test). Nicht in die Server-Suite ziehen — sonst liefe seine
     // kat.test.ts mit falschem cwd (SSOT-Vektorpfad relativ zu web/, nicht Server-Root).

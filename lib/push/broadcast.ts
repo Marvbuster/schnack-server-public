@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { pushText, resolvePushLocale, type Locale } from '@/lib/i18n';
 import { readFileSync } from 'fs';
 import { createSign } from 'crypto';
 import http2 from 'http2';
@@ -229,20 +230,26 @@ async function sendSimpleFCM(deviceToken: string, push: SimplePush): Promise<voi
 }
 
 /**
- * Simple-Push an eine Liste von userIds. Lädt die Push-Tokens, wählt pro
- * Empfänger APNs/FCM anhand `pushPlatform`, schluckt Fehler pro Empfänger.
+ * Simple-Push an eine Liste von userIds. Lädt die Push-Tokens + gespeicherte
+ * Geräte-Locale, baut den Push pro Empfänger in dessen Sprache (specs/i18n.md
+ * G8/E9), wählt APNs/FCM anhand `pushPlatform`, schluckt Fehler pro Empfänger.
  */
-async function fanOutSimplePush(userIds: string[], push: SimplePush): Promise<void> {
+async function fanOutSimplePush(
+  userIds: string[],
+  build: (locale: Locale) => SimplePush,
+): Promise<void> {
   if (userIds.length === 0) return;
 
   const users = await prisma.user.findMany({
     where: { id: { in: userIds }, pushToken: { not: null } },
-    select: { pushToken: true, pushPlatform: true },
+    select: { pushToken: true, pushPlatform: true, pushLocale: true },
   });
 
   await Promise.allSettled(
     users.map((u) => {
       if (!u.pushToken) return Promise.resolve();
+      // Push-Text in der gespeicherten Geräte-Locale rendern (Fallback DE).
+      const push = build(resolvePushLocale(u.pushLocale));
       if (u.pushPlatform === 'ios') {
         return sendSimpleAPNs(u.pushToken, push);
       } else if (u.pushPlatform === 'android') {
@@ -259,17 +266,20 @@ export async function sendBroadcastPush(
   title: string,
   broadcastId: string,
 ): Promise<void> {
-  return fanOutSimplePush(userIds, {
-    title: 'Ankündigung',
+  // Titel lokalisiert (Empfänger-Locale); Body = vom Admin gesetzter Broadcast-
+  // Titel (Klartext, Server ist Autor — nicht übersetzbar).
+  return fanOutSimplePush(userIds, (locale) => ({
+    title: pushText(locale, 'announcement'),
     body: title,
     data: { type: 'broadcast', broadcastId },
-  });
+  }));
 }
 
 /**
  * Gruppen-Einladungs-Push (Spec group-join-v2 §2): Titel „Gruppen-Einladung",
- * Body „{Einlader} hat dich in ‚{Gruppe}' eingeladen", data { type: "group-invite", inviteId }.
- * Gruppenname liegt server-seitig im Klartext vor (kein Krypto-Bezug).
+ * Body „{inviterName} hat dich in ‚{groupName}' eingeladen", data { type: "group-invite", inviteId }.
+ * Titel + Body werden in der gespeicherten Geräte-Locale des Empfängers gerendert
+ * (E9); Einlader-/Gruppenname liegen server-seitig im Klartext vor (kein Krypto-Bezug).
  */
 export async function sendGroupInvitePush(
   userIds: string[],
@@ -277,9 +287,9 @@ export async function sendGroupInvitePush(
   groupName: string,
   inviteId: string,
 ): Promise<void> {
-  return fanOutSimplePush(userIds, {
-    title: 'Gruppen-Einladung',
-    body: `${inviterName} hat dich in ‚${groupName}' eingeladen`,
+  return fanOutSimplePush(userIds, (locale) => ({
+    title: pushText(locale, 'group_invite_title'),
+    body: pushText(locale, 'group_invite_body', { inviterName, groupName }),
     data: { type: 'group-invite', inviteId },
-  });
+  }));
 }

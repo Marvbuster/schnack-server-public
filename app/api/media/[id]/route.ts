@@ -3,13 +3,14 @@ import { requireAuth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getSignedDownloadUrl, buildS3Key, buildVideoS3Key, buildFileS3Key } from '@/lib/upload/s3';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: mediaId } = await params;
     const { searchParams } = new URL(request.url);
     const typeParam = searchParams.get('type') ?? '';
@@ -43,7 +44,7 @@ export async function GET(
     }
 
     if (!conversationId) {
-      return NextResponse.json({ error: 'Medium nicht gefunden' }, { status: 404 });
+      return apiError(request, 'MEDIA_NOT_FOUND', 404);
     }
 
     // Zugriffsprüfung
@@ -61,13 +62,13 @@ export async function GET(
     // leftAt != null nur Medien aus Nachrichten VOR dem Austritt (createdAt < leftAt);
     // spätere Medien (nach dem Verlassen entstanden) → 403.
     if (!participant) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'MEDIA_ACCESS_DENIED', 403);
     }
     if (
       participant.leftAt != null &&
       !(messageCreatedAt != null && messageCreatedAt < participant.leftAt)
     ) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'MEDIA_ACCESS_DENIED', 403);
     }
 
     // S3 Key basierend auf Medientyp
@@ -90,8 +91,8 @@ export async function GET(
     return NextResponse.json({ data: { url, expiresIn } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Medien-URL konnte nicht erstellt werden');
+    return handleRouteError(request, err, 'Medien-URL konnte nicht erstellt werden');
   }
 }

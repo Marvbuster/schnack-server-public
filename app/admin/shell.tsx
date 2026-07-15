@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { useUiI18n } from '@/lib/i18n/ui/provider';
+import type { UiKey } from '@/lib/i18n/ui';
 
 // Dezente Inline-SVG-Icons (keine neue Dependency, 16x16, currentColor).
 function Icon({ path }: { path: string }) {
@@ -21,25 +23,26 @@ function Icon({ path }: { path: string }) {
   );
 }
 
-const NAV_ITEMS = [
+// Nav-Labels als i18n-Keys (Auflösung im Render via useUiI18n).
+const NAV_ITEMS: { href: string; labelKey: UiKey; icon: string }[] = [
   {
     href: '/admin',
-    label: 'Dashboard',
+    labelKey: 'admin.nav.dashboard',
     icon: 'M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z',
   },
   {
     href: '/admin/users',
-    label: 'Benutzer',
+    labelKey: 'admin.nav.users',
     icon: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm14 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
   },
   {
     href: '/admin/invites',
-    label: 'Einladungen',
+    labelKey: 'admin.nav.invites',
     icon: 'M4 4h16v16H4V4Zm0 2 8 6 8-6',
   },
   {
     href: '/admin/broadcasts',
-    label: 'Broadcast',
+    labelKey: 'admin.nav.broadcast',
     icon: 'M3 11v2l7 3V8l-7 3Zm7 3 8 4V6l-8 5m8-5a3 3 0 0 1 0 6',
   },
 ];
@@ -53,6 +56,7 @@ function isActive(pathname: string, href: string): boolean {
 export function AdminShell({ email, children }: { email: string; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { t } = useUiI18n();
 
   async function handleLogout() {
     await fetch('/api/admin/logout', { method: 'POST' });
@@ -87,7 +91,7 @@ export function AdminShell({ email, children }: { email: string; children: React
                 }`}
               >
                 <Icon path={item.icon} />
-                <span>{item.label}</span>
+                <span>{t(item.labelKey)}</span>
               </Link>
             );
           })}
@@ -102,7 +106,7 @@ export function AdminShell({ email, children }: { email: string; children: React
             className="inline-flex items-center gap-2 text-sm text-neutral-400 hover:text-white transition-colors"
           >
             <Icon path="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9" />
-            Abmelden
+            {t('admin.nav.logout')}
           </button>
         </div>
       </aside>

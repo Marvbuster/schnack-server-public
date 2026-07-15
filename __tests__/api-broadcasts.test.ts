@@ -421,6 +421,7 @@ describe('POST /api/broadcasts/[id]/read', () => {
     prismaMock.broadcastRecipient.findUnique.mockResolvedValue(null);
     const res = await readPost(readReq('bc-1'), params({ id: 'bc-1' }));
     expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe('ADMIN_BROADCAST_NOT_FOUND');
     expect(prismaMock.broadcastRecipient.update).not.toHaveBeenCalled();
   });
 
@@ -465,6 +466,7 @@ describe('POST /api/broadcasts/[id]/dismiss', () => {
     prismaMock.broadcastRecipient.findUnique.mockResolvedValue(null);
     const res = await dismissPost(dismissReq('bc-1'), params({ id: 'bc-1' }));
     expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe('ADMIN_BROADCAST_NOT_FOUND');
     expect(prismaMock.broadcastRecipient.update).not.toHaveBeenCalled();
   });
 

@@ -55,7 +55,7 @@ const {
     keyBackup: { deleteMany: vi.fn() },
     preKeyBundle: { deleteMany: vi.fn() },
     oneTimePreKey: { deleteMany: vi.fn() },
-    refreshToken: { deleteMany: vi.fn() },
+    refreshToken: { deleteMany: vi.fn(), updateMany: vi.fn() },
     userSettings: { deleteMany: vi.fn() },
   },
   // Deterministic password compare/hash (no bcrypt CPU cost).
@@ -101,6 +101,7 @@ import {
   GET as usersGET,
   POST as usersPOST,
 } from '@/app/api/admin/users/route';
+import { GET as usersStreamGET } from '@/app/api/admin/users/stream/route';
 import {
   PATCH as userPATCH,
   DELETE as userDELETE,
@@ -150,7 +151,9 @@ describe('POST /api/admin/login', () => {
   it('400 when email or password missing — no DB lookup', async () => {
     const res = await loginPOST(loginReq({ email: 'a@b.de' }));
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('E-Mail und Passwort sind erforderlich');
+    const body = await res.json();
+    expect(body.error).toBe('E-Mail und Passwort sind erforderlich');
+    expect(body.code).toBe('ADMIN_LOGIN_MISSING_FIELDS');
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
 
@@ -163,7 +166,9 @@ describe('POST /api/admin/login', () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
     const res = await loginPOST(loginReq({ email: 'ghost@b.de', password: 'x' }));
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Ungültige Anmeldedaten');
+    const body = await res.json();
+    expect(body.error).toBe('Ungültige Anmeldedaten');
+    expect(body.code).toBe('ADMIN_INVALID_CREDENTIALS');
     // short-circuit: password never compared for a missing user
     expect(comparePasswordMock).not.toHaveBeenCalled();
   });
@@ -223,7 +228,7 @@ describe('POST /api/admin/login', () => {
       makeRequest('/api/admin/login', { method: 'POST', body: MALFORMED_BODY }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Anmeldung fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -248,7 +253,9 @@ describe('GET /api/admin/stats', () => {
   it('401 without admin cookie — no counts queried', async () => {
     const res = await statsGET(makeRequest('/api/admin/stats'));
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Nicht autorisiert');
+    const body = await res.json();
+    expect(body.error).toBe('Nicht autorisiert');
+    expect(body.code).toBe('ADMIN_UNAUTHORIZED');
     expect(prismaMock.user.count).not.toHaveBeenCalled();
   });
 
@@ -293,7 +300,7 @@ describe('GET /api/admin/stats', () => {
     prismaMock.conversation.count.mockResolvedValue(0);
     const res = await statsGET(adminCookieRequest('/api/admin/stats', ADMIN_ID));
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Fehler beim Laden der Statistiken');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -387,6 +394,93 @@ describe('GET /api/admin/users', () => {
 });
 
 // =====================================================================
+// MARK: - GET /api/admin/users/stream (SSE-Presence)
+// =====================================================================
+
+describe('GET /api/admin/users/stream', () => {
+  /** Reads from the SSE body until `predicate` matches, then cancels the reader. */
+  async function readUntil(
+    res: Response,
+    predicate: (text: string) => boolean,
+  ): Promise<string> {
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    try {
+      while (!predicate(text)) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+    } finally {
+      // Triggers the stream's cancel() → clearInterval (no timer leak).
+      await reader.cancel();
+    }
+    return text;
+  }
+
+  it('401 without admin cookie — no stream, no DB query', async () => {
+    const res = await usersStreamGET(makeRequest('/api/admin/users/stream'));
+    expect(res.status).toBe(401);
+    expect((await res.json()).error).toBe('Nicht autorisiert');
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+    expect(cleanupStaleOnlineStatusMock).not.toHaveBeenCalled();
+  });
+
+  it('200 — SSE headers + immediate heartbeat + presence snapshot (id/isOnline/lastSeen)', async () => {
+    const lastSeen = new Date('2026-07-12T10:00:00.000Z');
+    prismaMock.user.findMany.mockResolvedValue([
+      { id: 'u1', isOnline: true, lastSeen },
+      { id: 'u2', isOnline: false, lastSeen: null },
+    ]);
+
+    const res = await usersStreamGET(
+      adminCookieRequest('/api/admin/users/stream', ADMIN_ID),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toContain('text/event-stream');
+    expect(res.headers.get('Cache-Control')).toContain('no-cache');
+
+    const text = await readUntil(res, (t) => t.includes('\n\n') && t.includes('event: presence'));
+
+    // Comment heartbeat for proxies + named presence event.
+    expect(text).toContain(': hb');
+    expect(text).toContain('event: presence');
+
+    const dataLine = text.split('\n').find((l) => l.startsWith('data: '))!;
+    const payload = JSON.parse(dataLine.slice('data: '.length));
+    expect(payload.users).toEqual([
+      { id: 'u1', isOnline: true, lastSeen: lastSeen.toISOString() },
+      { id: 'u2', isOnline: false, lastSeen: null },
+    ]);
+
+    // Same freshness guarantee as GET /api/admin/users: stale users flipped first,
+    // and the snapshot only selects presence fields (no email/password leak).
+    expect(cleanupStaleOnlineStatusMock).toHaveBeenCalled();
+    expect(prismaMock.user.findMany.mock.calls[0][0].select).toEqual({
+      id: true,
+      isOnline: true,
+      lastSeen: true,
+    });
+  });
+
+  it('DB error on first snapshot → stream ends cleanly (no hang, no leak)', async () => {
+    prismaMock.user.findMany.mockRejectedValue(new Error('db down'));
+
+    const res = await usersStreamGET(
+      adminCookieRequest('/api/admin/users/stream', ADMIN_ID),
+    );
+    expect(res.status).toBe(200);
+
+    // Stream must close (done) instead of hanging forever.
+    const reader = res.body!.getReader();
+    const { done, value } = await reader.read();
+    expect(done).toBe(true);
+    expect(value).toBeUndefined();
+  });
+});
+
+// =====================================================================
 // MARK: - POST /api/admin/users (create)
 // =====================================================================
 
@@ -467,7 +561,7 @@ describe('POST /api/admin/users', () => {
       adminCookieRequest('/api/admin/users', ADMIN_ID, { method: 'POST', body: MALFORMED_BODY }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Benutzer konnte nicht erstellt werden');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -534,7 +628,15 @@ describe('PATCH /api/admin/users/[id]', () => {
       }),
       params({ id: 'u2' }),
     );
-    expect(prismaMock.user.update.mock.calls[0][0].data).toEqual({ isActive: false });
+    // Token-Widerruf (Audit #16): isActive:false bumpt tokenVersion + revoked Sessions.
+    expect(prismaMock.user.update.mock.calls[0][0].data).toEqual({
+      isActive: false,
+      tokenVersion: { increment: 1 },
+    });
+    expect(prismaMock.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u2', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
   });
 
   it('400 invalid email', async () => {
@@ -545,7 +647,11 @@ describe('PATCH /api/admin/users/[id]', () => {
       params({ id: 'u2' }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Ungültige Email-Adresse');
+    // Sprachmix vereinheitlicht: PATCH nutzt jetzt denselben Text/Code wie POST
+    // (specs/i18n.md §4.1 — „Ungültige E-Mail-Adresse").
+    const emailBody = await res.json();
+    expect(emailBody.error).toBe('Ungültige E-Mail-Adresse');
+    expect(emailBody.code).toBe('ADMIN_USER_INVALID_EMAIL');
   });
 
   it('409 when new email belongs to another user', async () => {
@@ -573,7 +679,15 @@ describe('PATCH /api/admin/users/[id]', () => {
       params({ id: 'u2' }),
     );
     expect(res.status).toBe(200);
-    expect(prismaMock.user.update.mock.calls[0][0].data).toEqual({ email: 'mine@b.de' });
+    // Token-Widerruf (Audit #16): E-Mail-Change bumpt tokenVersion + revoked Sessions.
+    expect(prismaMock.user.update.mock.calls[0][0].data).toEqual({
+      email: 'mine@b.de',
+      tokenVersion: { increment: 1 },
+    });
+    expect(prismaMock.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u2', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
   });
 
   it('400 weak password on update — real validatePassword message', async () => {
@@ -717,7 +831,7 @@ describe('GET /api/admin/invites', () => {
     prismaMock.invite.findMany.mockRejectedValue(new Error('boom'));
     const res = await invitesGET(adminCookieRequest('/api/admin/invites', ADMIN_ID));
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Fehler beim Laden der Einladungen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -830,7 +944,7 @@ describe('POST /api/admin/invites', () => {
       adminCookieRequest('/api/admin/invites', ADMIN_ID, { method: 'POST', body: MALFORMED_BODY }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Einladung konnte nicht erstellt werden');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -885,7 +999,9 @@ describe('DELETE /api/admin/test-users', () => {
   it('403 when x-admin-secret header is missing', async () => {
     const res = await testUsersDELETE(makeRequest('/api/admin/test-users', { method: 'DELETE' }));
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Forbidden');
+    const body = await res.json();
+    expect(body.error).toBe('Forbidden');
+    expect(body.code).toBe('ADMIN_FORBIDDEN');
     expect(prismaMock.user.findMany).not.toHaveBeenCalled();
   });
 
@@ -1001,6 +1117,6 @@ describe('DELETE /api/admin/test-users', () => {
       }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Cleanup fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useUiI18n } from '@/lib/i18n/ui/provider';
 import { Badge, EmptyState } from '../ui';
 
 /** Zeile der Server-gerenderten Historie (Datumsfelder als ISO-Strings serialisiert). */
@@ -44,9 +45,11 @@ function Pill({ label, value }: { label: string; value: string }) {
  * über GET /api/admin/broadcasts/[id]. Genau ein Eintrag offen (Accordion).
  */
 export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
+  const { t, locale } = useUiI18n();
   const [openId, setOpenId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, BroadcastDetail>>({});
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const df = (iso: string) => new Date(iso).toLocaleDateString(locale);
 
   const toggle = async (id: string) => {
     if (openId === id) {
@@ -71,7 +74,7 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
   };
 
   if (history.length === 0) {
-    return <EmptyState title="Noch keine Ankündigungen." />;
+    return <EmptyState title={t('admin.broadcast.empty_title')} />;
   }
 
   return (
@@ -92,24 +95,24 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
                   {b.title}
                 </p>
                 <p className="text-neutral-500 text-xs mt-0.5">
-                  {new Date(b.createdAt).toLocaleDateString('de-DE')}
+                  {df(b.createdAt)}
                   {b.expiresAt == null ? (
-                    <> &middot; Kein Ablauf</>
+                    <> &middot; {t('admin.broadcast.no_expiry')}</>
                   ) : b.expired ? (
-                    <> &middot; Abgelaufen</>
+                    <> &middot; {t('admin.broadcast.badge_expired')}</>
                   ) : (
-                    <> &middot; Läuft ab: {new Date(b.expiresAt).toLocaleDateString('de-DE')}</>
+                    <> &middot; {t('admin.broadcast.expires_at', { date: df(b.expiresAt) })}</>
                   )}
                 </p>
               </div>
               <div className="flex items-center gap-3 shrink-0">
-                <Pill label="Gelesen" value={`${b.readCount}/${b.recipientCount}`} />
-                <Pill label="Entfernt" value={`${b.dismissedCount}`} />
+                <Pill label={t('admin.broadcast.pill_read')} value={`${b.readCount}/${b.recipientCount}`} />
+                <Pill label={t('admin.broadcast.pill_dismissed')} value={`${b.dismissedCount}`} />
                 {b.expiresAt != null &&
                   (b.expired ? (
-                    <Badge variant="neutral">Abgelaufen</Badge>
+                    <Badge variant="neutral">{t('admin.broadcast.badge_expired')}</Badge>
                   ) : (
-                    <Badge variant="accent">Aktiv</Badge>
+                    <Badge variant="accent">{t('admin.broadcast.badge_active')}</Badge>
                   ))}
                 <span
                   className={`text-neutral-600 text-xs transition-transform ${open ? 'rotate-180' : ''}`}
@@ -123,10 +126,10 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
             {open && (
               <div className="px-4 pb-4 pt-1 bg-neutral-950/40">
                 {loadingId === b.id && (
-                  <p className="text-neutral-500 text-xs py-2">Lade …</p>
+                  <p className="text-neutral-500 text-xs py-2">{t('common.loading')}</p>
                 )}
                 {!loadingId && !detail && (
-                  <p className="text-neutral-500 text-xs py-2">Konnte nicht geladen werden.</p>
+                  <p className="text-neutral-500 text-xs py-2">{t('admin.broadcast.load_failed')}</p>
                 )}
                 {detail && (
                   <>
@@ -135,9 +138,9 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
                     </p>
                     {detail.linkUrl && (
                       <p className="text-xs text-neutral-400 mb-3">
-                        Button:{' '}
+                        {t('admin.broadcast.detail_button_prefix')}{' '}
                         <span className="text-neutral-300">
-                          {detail.linkLabel || 'Mehr erfahren'}
+                          {detail.linkLabel || t('admin.broadcast.placeholder_link_label')}
                         </span>{' '}
                         →{' '}
                         <a
@@ -151,7 +154,9 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
                       </p>
                     )}
                     <p className="text-xs font-medium text-neutral-400 mb-1.5">
-                      Empfänger ({detail.recipients.length.toLocaleString('de-DE')})
+                      {t('admin.broadcast.recipients_count', {
+                        count: detail.recipients.length.toLocaleString(locale),
+                      })}
                     </p>
                     <div className="max-h-56 overflow-y-auto rounded-lg border border-neutral-800/60 divide-y divide-neutral-800/40">
                       {detail.recipients.map((r) => (
@@ -167,11 +172,11 @@ export function BroadcastHistory({ history }: { history: HistoryEntry[] }) {
                           </span>
                           <span className="shrink-0">
                             {r.dismissedAt ? (
-                              <span className="text-neutral-500">Entfernt</span>
+                              <span className="text-neutral-500">{t('admin.broadcast.status_dismissed')}</span>
                             ) : r.readAt ? (
-                              <span className="text-emerald-400">Gelesen</span>
+                              <span className="text-emerald-400">{t('admin.broadcast.status_read')}</span>
                             ) : (
-                              <span className="text-amber-400">Ungelesen</span>
+                              <span className="text-amber-400">{t('admin.broadcast.status_unread')}</span>
                             )}
                           </span>
                         </div>

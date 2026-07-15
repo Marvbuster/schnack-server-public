@@ -2,14 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // DELETE: Remove contact
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ contactId: string }> },
 ) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const { contactId } = await params;
@@ -32,7 +33,7 @@ export async function DELETE(
 
     return NextResponse.json({ data: { success: true } });
   } catch (err) {
-    return handleRouteError(err, 'Kontakt konnte nicht entfernt werden');
+    return handleRouteError(request, err, 'Kontakt konnte nicht entfernt werden');
   }
 }
 
@@ -41,8 +42,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ contactId: string }> },
 ) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const { contactId } = await params;
@@ -58,11 +59,11 @@ export async function PATCH(
     });
 
     if (contact.count === 0) {
-      return NextResponse.json({ error: 'Kontakt nicht gefunden' }, { status: 404 });
+      return apiError(request, 'CONTACT_NOT_FOUND', 404);
     }
 
     return NextResponse.json({ data: { success: true } });
   } catch (err) {
-    return handleRouteError(err, 'Kontakt konnte nicht aktualisiert werden');
+    return handleRouteError(request, err, 'Kontakt konnte nicht aktualisiert werden');
   }
 }

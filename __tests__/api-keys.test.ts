@@ -96,7 +96,7 @@ describe('GET /api/keys/bundle/[userId]', () => {
       params({ userId: OTHER }),
     );
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Unauthorized');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.preKeyBundle.findUnique).not.toHaveBeenCalled();
   });
 
@@ -107,9 +107,7 @@ describe('GET /api/keys/bundle/[userId]', () => {
       params({ userId: OTHER }),
     );
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe(
-      'Kein Key-Bundle für diesen Nutzer vorhanden',
-    );
+    expect((await res.json()).code).toBe('KEYS_BUNDLE_NOT_FOUND');
   });
 
   it('happy path: returns public bundle incl. identitySigningKey and NEVER consumes an OTPK (C6 regression)', async () => {
@@ -192,7 +190,7 @@ describe('GET /api/keys/bundle/[userId]', () => {
     );
     expect(res.status).toBe(500);
     const body = await res.json();
-    expect(body.error).toBe('Key-Bundle-Abruf fehlgeschlagen');
+    expect(body.code).toBe('SRV_INTERNAL');
     expect(JSON.stringify(body)).not.toContain('db down');
   });
 });
@@ -215,7 +213,7 @@ describe('POST /api/keys/bundle/[userId]/claim', () => {
       params({ userId: OTHER }),
     );
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Unauthorized');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.preKeyBundle.findUnique).not.toHaveBeenCalled();
   });
 
@@ -226,9 +224,7 @@ describe('POST /api/keys/bundle/[userId]/claim', () => {
       params({ userId: OTHER }),
     );
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe(
-      'Kein Key-Bundle für diesen Nutzer vorhanden',
-    );
+    expect((await res.json()).code).toBe('KEYS_BUNDLE_NOT_FOUND');
     expect(prismaMock.oneTimePreKey.findFirst).not.toHaveBeenCalled();
   });
 
@@ -315,7 +311,7 @@ describe('POST /api/keys/bundle/[userId]/claim', () => {
     );
     expect(res.status).toBe(500);
     const body = await res.json();
-    expect(body.error).toBe('Key-Bundle-Claim fehlgeschlagen');
+    expect(body.code).toBe('SRV_INTERNAL');
     expect(JSON.stringify(body)).not.toContain('db down');
   });
 });
@@ -336,7 +332,7 @@ describe('POST /api/keys/bundle', () => {
       makeRequest('/api/keys/bundle', { method: 'POST', body: validBody }),
     );
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Unauthorized');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.preKeyBundle.upsert).not.toHaveBeenCalled();
   });
 
@@ -349,9 +345,7 @@ describe('POST /api/keys/bundle', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe(
-      'Alle Key-Bundle-Felder sind erforderlich',
-    );
+    expect((await res.json()).code).toBe('KEYS_BUNDLE_INCOMPLETE');
     expect(prismaMock.preKeyBundle.upsert).not.toHaveBeenCalled();
   });
 
@@ -480,7 +474,7 @@ describe('POST /api/keys/bundle', () => {
       }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Key-Bundle-Upload fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -506,7 +500,7 @@ describe('POST /api/keys/backup', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('encryptedKey und salt erforderlich');
+    expect((await res.json()).code).toBe('KEYS_BACKUP_INCOMPLETE');
     expect(prismaMock.keyBackup.upsert).not.toHaveBeenCalled();
   });
 
@@ -539,7 +533,7 @@ describe('POST /api/keys/backup', () => {
       }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Backup fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -556,7 +550,7 @@ describe('GET /api/keys/backup', () => {
     prismaMock.keyBackup.findUnique.mockResolvedValue(null);
     const res = await backupGet(authedRequest('/api/keys/backup', USER));
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe('Kein Backup vorhanden');
+    expect((await res.json()).code).toBe('KEYS_BACKUP_NOT_FOUND');
   });
 
   it('per-user scope: reads only the token user backup, returns just encryptedKey+salt', async () => {
@@ -579,7 +573,7 @@ describe('GET /api/keys/backup', () => {
     prismaMock.keyBackup.findUnique.mockRejectedValue(new Error('boom'));
     const res = await backupGet(authedRequest('/api/keys/backup', USER));
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Backup konnte nicht geladen werden');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -599,7 +593,7 @@ describe('GET /api/keys/count', () => {
   it('401 when unauthenticated', async () => {
     const res = await countGet(makeRequest('/api/keys/count'));
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Unauthorized');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.oneTimePreKey.count).not.toHaveBeenCalled();
   });
 
@@ -608,7 +602,7 @@ describe('GET /api/keys/count', () => {
     const res = await countGet(authedRequest('/api/keys/count', USER));
     // Auth succeeded; only the DB query failed → handleRouteError 500.
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Key-Anzahl konnte nicht geladen werden');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -634,7 +628,7 @@ describe('POST /api/keys/replenish', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('oneTimePreKeys Array erforderlich');
+    expect((await res.json()).code).toBe('KEYS_PREKEYS_REQUIRED');
     expect(prismaMock.oneTimePreKey.createMany).not.toHaveBeenCalled();
   });
 
@@ -646,7 +640,23 @@ describe('POST /api/keys/replenish', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('oneTimePreKeys Array erforderlich');
+    expect((await res.json()).code).toBe('KEYS_PREKEYS_REQUIRED');
+  });
+
+  it('400 KEYS_TOO_MANY_PREKEYS when more than the per-call limit (201 > 200), with {max} interpolation', async () => {
+    const tooMany = Array.from({ length: 201 }, (_, i) => ({ keyId: i, publicKey: `p${i}` }));
+    const res = await replenishPost(
+      authedRequest('/api/keys/replenish', USER, {
+        method: 'POST',
+        body: { oneTimePreKeys: tooMany },
+      }),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe('KEYS_TOO_MANY_PREKEYS');
+    // DE-Fallback (kein Locale-Header → de) mit interpoliertem {max}=200.
+    expect(body.error).toBe('Maximal 200 Keys pro Aufruf');
+    expect(prismaMock.oneTimePreKey.createMany).not.toHaveBeenCalled();
   });
 
   it('IDOR-safe: userId comes from the token, not the body', async () => {
@@ -678,7 +688,7 @@ describe('POST /api/keys/replenish', () => {
       }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Key-Nachlieferung fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 
   it('500 when createMany throws (DB error surfaces as server error)', async () => {
@@ -690,6 +700,6 @@ describe('POST /api/keys/replenish', () => {
       }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Key-Nachlieferung fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });

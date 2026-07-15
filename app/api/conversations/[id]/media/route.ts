@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
     const { searchParams } = new URL(request.url);
     const before = searchParams.get('before');
@@ -21,7 +22,7 @@ export async function GET(
     // Nur-Lese-Archiv (Spec group-join-v2 §6): Ex-Mitglieder dürfen die Mediengalerie
     // weiter LESEN — nur die Participant-Row muss existieren (nie Mitglied → 403).
     if (!participant) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'CONV_FORBIDDEN', 403);
     }
 
     // FREEZE (Spec group-join-v2 §6): Ex-Mitglieder (leftAt != null) sehen NUR Medien
@@ -64,8 +65,8 @@ export async function GET(
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Medien konnten nicht geladen werden');
+    return handleRouteError(request, err, 'Medien konnten nicht geladen werden');
   }
 }

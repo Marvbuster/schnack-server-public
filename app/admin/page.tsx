@@ -1,4 +1,6 @@
 import { prisma } from '@/lib/prisma';
+import { getUiLocale } from '@/lib/i18n/ui/server';
+import { tUi, type UiKey } from '@/lib/i18n/ui';
 import {
   PageHeader,
   Card,
@@ -36,17 +38,23 @@ function buildSignupDays() {
   return days;
 }
 
-// Deutsche Labels für Nachrichtentypen.
-const MESSAGE_TYPE_LABEL: Record<string, string> = {
-  TEXT: 'Text',
-  IMAGE: 'Bild',
-  VOICE: 'Sprache',
-  VIDEO: 'Video',
-  DOCUMENT: 'Dokument',
-  GAME: 'Spiel',
+// Nachrichtentyp → i18n-Key (Auflösung mit aktiver Locale, s. unten).
+const MESSAGE_TYPE_KEY: Record<string, UiKey> = {
+  TEXT: 'admin.dashboard.msgtype_text',
+  IMAGE: 'admin.dashboard.msgtype_image',
+  VOICE: 'admin.dashboard.msgtype_voice',
+  VIDEO: 'admin.dashboard.msgtype_video',
+  DOCUMENT: 'admin.dashboard.msgtype_document',
+  GAME: 'admin.dashboard.msgtype_game',
 };
 
 export default async function AdminDashboardPage() {
+  const locale = await getUiLocale();
+  const t = (key: UiKey, args?: Record<string, string | number>) =>
+    tUi(locale, key, args);
+  const nf = (n: number) => n.toLocaleString(locale);
+  const df = (d: Date) => d.toLocaleDateString(locale);
+
   const now = new Date();
   const d1 = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   const d7 = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -125,7 +133,7 @@ export default async function AdminDashboardPage() {
   const platformSegments = [
     { label: 'iOS', value: iosCount, color: CHART_COLORS[0] },
     { label: 'Android', value: androidCount, color: CHART_COLORS[1] },
-    { label: 'Unbekannt', value: unknownCount, color: CHART_COLORS[5] },
+    { label: t('admin.common.unknown'), value: unknownCount, color: CHART_COLORS[5] },
   ].filter((s) => s.value > 0);
 
   // --- Top-N-Helfer für groupBy-Verteilungen --------------------------------
@@ -140,14 +148,15 @@ export default async function AdminDashboardPage() {
       value: r.count,
     }));
     const rest = sorted.slice(n).reduce((sum, r) => sum + r.count, 0);
-    if (rest > 0) top.push({ label: 'Andere', value: rest });
+    if (rest > 0) top.push({ label: t('admin.common.other'), value: rest });
     return top;
   }
 
+  const unknownLabel = t('admin.common.unknown');
   const appBuildData = topN(
     appBuildGroups.map((g) => ({ value: g.lastAppBuild, count: g._count._all })),
     6,
-    'Unbekannt',
+    unknownLabel,
   );
   const apiVersionData = topN(
     apiVersionGroups.map((g) => ({
@@ -155,13 +164,13 @@ export default async function AdminDashboardPage() {
       count: g._count._all,
     })),
     6,
-    'Unbekannt',
+    unknownLabel,
   );
 
   // --- Nachrichtentyp-Verteilung --------------------------------------------
   const messageTypeData = messageTypeGroups
     .map((g) => ({
-      label: MESSAGE_TYPE_LABEL[g.type] ?? g.type,
+      label: MESSAGE_TYPE_KEY[g.type] ? t(MESSAGE_TYPE_KEY[g.type]) : g.type,
       value: g._count._all,
     }))
     .sort((a, b) => b.value - a.value);
@@ -170,98 +179,107 @@ export default async function AdminDashboardPage() {
   const signupData = signupDays.map((d, i) => ({
     label: d.label,
     value: signupCounts[i],
-    title: `${d.start.toLocaleDateString('de-DE')}: ${signupCounts[i].toLocaleString('de-DE')} Registrierung(en)`,
+    title: t('admin.dashboard.signup_tooltip', {
+      date: df(d.start),
+      count: nf(signupCounts[i]),
+    }),
   }));
 
   return (
     <div>
       <PageHeader
-        title="Dashboard"
-        subtitle="Überblick über Nutzung und Telemetrie"
+        title={t('admin.nav.dashboard')}
+        subtitle={t('admin.dashboard.subtitle')}
       />
 
       {/* 2.1 Stat-Tiles */}
       <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         <StatTile
-          label="Benutzer gesamt"
+          label={t('admin.dashboard.stat_users_total')}
           value={totalUsers}
-          hint={`+${newUsers7d.toLocaleString('de-DE')} in 7 Tagen`}
+          hint={t('admin.dashboard.hint_plus_7d', { count: nf(newUsers7d) })}
           tone="positive"
+          locale={locale}
         />
         <StatTile
-          label="Jetzt online"
+          label={t('admin.dashboard.stat_online')}
           value={onlineUsers}
-          hint={`von ${activeUsers.toLocaleString('de-DE')} aktiven`}
+          hint={t('admin.dashboard.stat_online_hint', { count: nf(activeUsers) })}
+          locale={locale}
         />
         <StatTile
-          label="Neue User (7 Tage)"
+          label={t('admin.dashboard.stat_new_users')}
           value={newUsers7d}
-          hint={`${signups24h.toLocaleString('de-DE')} in 24 h`}
+          hint={t('admin.dashboard.stat_new_users_hint', { count: nf(signups24h) })}
           tone="accent"
+          locale={locale}
         />
         <StatTile
-          label="Nachrichten gesamt"
+          label={t('admin.dashboard.stat_messages')}
           value={totalMessages}
-          hint={`+${msgs7d.toLocaleString('de-DE')} in 7 Tagen`}
+          hint={t('admin.dashboard.hint_plus_7d', { count: nf(msgs7d) })}
           tone="positive"
+          locale={locale}
         />
         <StatTile
-          label="Offene Einladungen"
+          label={t('admin.dashboard.stat_open_invites')}
           value={openInvites}
-          hint={`${invitesUsed.toLocaleString('de-DE')} eingelöst`}
+          hint={t('admin.dashboard.stat_open_invites_hint', { count: nf(invitesUsed) })}
+          locale={locale}
         />
         <StatTile
-          label="Konversationen"
+          label={t('admin.dashboard.stat_conversations')}
           value={totalConversations}
-          hint={`${activeConvos.toLocaleString('de-DE')} aktiv (7 T)`}
+          hint={t('admin.dashboard.stat_conversations_hint', { count: nf(activeConvos) })}
+          locale={locale}
         />
       </div>
 
       {/* 2.2 Plattform-Donut + 2.3 Versions-Bars */}
       <div className="grid lg:grid-cols-2 gap-4 mt-4">
         <Card className="p-4">
-          <SectionHeader title="Plattform-Verteilung" />
-          <Donut segments={platformSegments} />
+          <SectionHeader title={t('admin.dashboard.section_platforms')} />
+          <Donut segments={platformSegments} locale={locale} />
         </Card>
 
         <Card className="p-4">
-          <SectionHeader title="App-Builds" />
-          <BarChart data={appBuildData} />
+          <SectionHeader title={t('admin.dashboard.section_app_builds')} />
+          <BarChart data={appBuildData} locale={locale} />
           <div className="mt-6">
-            <SectionHeader title="API-Versionen" />
-            <BarChart data={apiVersionData} />
+            <SectionHeader title={t('admin.dashboard.section_api_versions')} />
+            <BarChart data={apiVersionData} locale={locale} />
           </div>
         </Card>
       </div>
 
       {/* 2.4 Signups 14 Tage */}
       <Card className="p-4 mt-4">
-        <SectionHeader title="Registrierungen (14 Tage)" />
-        <VBarChart data={signupData} />
+        <SectionHeader title={t('admin.dashboard.section_signups')} />
+        <VBarChart data={signupData} locale={locale} />
       </Card>
 
       {/* 2.5 Nachrichtentypen + 2.6 Letzte Registrierungen */}
       <div className="grid lg:grid-cols-2 gap-4 mt-4">
         <Card className="p-4">
-          <SectionHeader title="Nachrichtentypen" />
-          <BarChart data={messageTypeData} />
+          <SectionHeader title={t('admin.dashboard.section_message_types')} />
+          <BarChart data={messageTypeData} locale={locale} />
         </Card>
 
         <Card className="overflow-hidden">
           <div className="p-4 pb-0">
-            <SectionHeader title="Letzte Registrierungen" />
+            <SectionHeader title={t('admin.dashboard.section_recent_users')} />
           </div>
           {recentUsers.length === 0 ? (
-            <EmptyState title="Noch keine Registrierungen." />
+            <EmptyState title={t('admin.dashboard.empty_users')} />
           ) : (
             <div className={TABLE_WRAP}>
               <table className={TABLE}>
                 <thead>
                   <tr className={THEAD_ROW}>
-                    <th className={TH}>Name</th>
-                    <th className={TH}>E-Mail</th>
-                    <th className={TH}>Plattform</th>
-                    <th className={TH}>Registriert</th>
+                    <th className={TH}>{t('admin.common.name')}</th>
+                    <th className={TH}>{t('admin.common.email')}</th>
+                    <th className={TH}>{t('admin.common.platform')}</th>
+                    <th className={TH}>{t('admin.common.registered')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -287,7 +305,7 @@ export default async function AdminDashboardPage() {
                         <PlatformBadge platform={u.lastPlatform} />
                       </td>
                       <td className={`${TD} text-neutral-500 whitespace-nowrap`}>
-                        {u.createdAt.toLocaleDateString('de-DE')}
+                        {df(u.createdAt)}
                       </td>
                     </tr>
                   ))}
@@ -301,18 +319,18 @@ export default async function AdminDashboardPage() {
       {/* 2.7 Letzte Broadcasts */}
       <Card className="overflow-hidden mt-4">
         <div className="p-4 pb-0">
-          <SectionHeader title="Letzte Broadcasts" />
+          <SectionHeader title={t('admin.dashboard.section_recent_broadcasts')} />
         </div>
         {recentBroadcasts.length === 0 ? (
-          <EmptyState title="Noch keine Broadcasts." />
+          <EmptyState title={t('admin.dashboard.empty_broadcasts')} />
         ) : (
           <div className={TABLE_WRAP}>
             <table className={TABLE}>
               <thead>
                 <tr className={THEAD_ROW}>
-                  <th className={TH}>Titel</th>
-                  <th className={TH}>Erstellt</th>
-                  <th className={TH}>Status</th>
+                  <th className={TH}>{t('admin.common.title')}</th>
+                  <th className={TH}>{t('admin.common.created')}</th>
+                  <th className={TH}>{t('admin.common.status')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -329,11 +347,11 @@ export default async function AdminDashboardPage() {
                         </span>
                       </td>
                       <td className={`${TD} text-neutral-500 whitespace-nowrap`}>
-                        {b.createdAt.toLocaleDateString('de-DE')}
+                        {df(b.createdAt)}
                       </td>
                       <td className={TD}>
                         <Badge variant={active ? 'accent' : 'neutral'}>
-                          {active ? 'Aktiv' : 'Abgelaufen'}
+                          {t(active ? 'admin.dashboard.status_active' : 'admin.dashboard.status_expired')}
                         </Badge>
                       </td>
                     </tr>

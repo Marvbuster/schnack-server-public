@@ -156,7 +156,7 @@ describe('GET /api/contacts/requests', () => {
     prismaMock.contact.findMany.mockRejectedValue(new Error('db down'));
     const res = await LIST_REQUESTS(authedRequest('/api/contacts/requests', ME));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Anfragen konnten nicht geladen werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -179,7 +179,7 @@ describe('POST /api/contacts/requests/[id]/accept', () => {
       params({ id: 'in-1' }),
     );
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Anfrage nicht gefunden' });
+    expect((await res.json()).code).toBe('CONTACT_REQUEST_NOT_FOUND');
     // Lookup is scoped: id + contactId=me + PENDING.
     expect(prismaMock.contact.findFirst).toHaveBeenCalledWith({
       where: { id: 'in-1', contactId: ME, status: 'PENDING' },
@@ -264,7 +264,7 @@ describe('POST /api/contacts/requests/[id]/accept', () => {
       params({ id: 'in-1' }),
     );
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Anfrage konnte nicht angenommen werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -287,7 +287,7 @@ describe('POST /api/contacts/requests/[id]/decline', () => {
       params({ id: 'in-1' }),
     );
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Anfrage nicht gefunden' });
+    expect((await res.json()).code).toBe('CONTACT_REQUEST_NOT_FOUND');
     expect(prismaMock.contact.findFirst).toHaveBeenCalledWith({
       where: { id: 'in-1', contactId: ME, status: 'PENDING' },
       select: { id: true, userId: true },
@@ -323,7 +323,7 @@ describe('POST /api/contacts/requests/[id]/decline', () => {
       params({ id: 'in-1' }),
     );
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Anfrage konnte nicht abgelehnt werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -346,7 +346,7 @@ describe('DELETE /api/contacts/requests/[id] (cancel)', () => {
       params({ id: 'out-1' }),
     );
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Anfrage nicht gefunden' });
+    expect((await res.json()).code).toBe('CONTACT_REQUEST_NOT_FOUND');
     // Scoped to userId=me (only the sender can cancel).
     expect(prismaMock.contact.findFirst).toHaveBeenCalledWith({
       where: { id: 'out-1', userId: ME, status: 'PENDING' },
@@ -383,6 +383,6 @@ describe('DELETE /api/contacts/requests/[id] (cancel)', () => {
       params({ id: 'out-1' }),
     );
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Anfrage konnte nicht zurückgezogen werden' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });

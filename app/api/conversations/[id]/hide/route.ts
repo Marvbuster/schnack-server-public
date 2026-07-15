@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError, isRecordNotFound } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // POST: Konversation aus dem eigenen Verlauf entfernen.
 // GROUP (Spec group-join-v2 §6): nur erlaubt, wenn man die Gruppe zuvor
@@ -14,7 +15,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
 
     const participant = await prisma.conversationParticipant.findUnique({
@@ -22,7 +23,7 @@ export async function POST(
     });
 
     if (!participant) {
-      return NextResponse.json({ error: 'Konversation nicht gefunden' }, { status: 404 });
+      return apiError(request, 'CONV_NOT_FOUND', 404);
     }
 
     const conversation = await prisma.conversation.findUnique({
@@ -30,14 +31,14 @@ export async function POST(
       select: { type: true },
     });
     if (!conversation) {
-      return NextResponse.json({ error: 'Konversation nicht gefunden' }, { status: 404 });
+      return apiError(request, 'CONV_NOT_FOUND', 404);
     }
     const isDirect = conversation.type === 'DIRECT';
 
     // GROUP: Ausblenden nur für bereits verlassene Gruppen — aktive Mitgliedschaft
     // muss erst über /leave beendet werden. DIRECT kennt kein leave (Spec §2.1).
     if (!isDirect && !participant.leftAt) {
-      return NextResponse.json({ error: 'Verlasse die Gruppe zuerst' }, { status: 400 });
+      return apiError(request, 'GROUP_LEAVE_FIRST', 400);
     }
 
     // Idempotent: erneutes Ausblenden ist ein No-Op-artiges Update.
@@ -80,8 +81,8 @@ export async function POST(
     return NextResponse.json({ data: { success: true } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Konversation konnte nicht ausgeblendet werden');
+    return handleRouteError(request, err, 'Konversation konnte nicht ausgeblendet werden');
   }
 }

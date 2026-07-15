@@ -5,8 +5,6 @@ import { b64decode, b64encode } from "./base64";
 import { derivePublicKey, getSessionKey } from "./ecdh";
 import { openWire, sealWire } from "./wire";
 
-export const DECRYPT_FALLBACK = "[Nachricht konnte nicht entschlüsselt werden]";
-
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -40,16 +38,20 @@ export async function encryptForRecipients(
 }
 
 /**
- * Entschlüsselt eine empfangene Nachricht.
+ * Entschlüsselt eine empfangene Nachricht → Klartext, oder `null` bei Fehler/leerem Content.
  * Pubkey = msg.senderIdentityKey ?? (Bundle des Senders).identityKey.
  * Refetch-on-Fail: bei Decrypt-Fehler Bundle-Cache invalidieren, EINMAL frisch laden,
- * erneut versuchen; dann Fallback-String.
+ * erneut versuchen; dann `null`.
+ *
+ * Bewusst KEIN lokalisierter Fallback-String hier — der wäre sprach-fest und würde beim Caching
+ * die Alt-Sprache einfrieren (Sentinel-Refactor, i18n.md §7.1). Der Aufrufer bildet aus `null`
+ * einen sprach-neutralen `decrypt_failed`-Sentinel und lokalisiert erst zur Renderzeit.
  */
 export async function decryptMessage(
   msg: Pick<MessageDTO, "content" | "senderIdentityKey" | "senderId">,
   identityPriv: Uint8Array,
-): Promise<string> {
-  if (!msg.content) return DECRYPT_FALLBACK;
+): Promise<string | null> {
+  if (!msg.content) return null;
 
   const attempt = async (senderPubB64: string): Promise<string> => {
     const sessionKey = getSessionKey(identityPriv, senderPubB64);
@@ -62,7 +64,7 @@ export async function decryptMessage(
     try {
       return await attempt(msg.senderIdentityKey);
     } catch {
-      return DECRYPT_FALLBACK; // senderIdentityKey ist autoritativ; kein Refetch sinnvoll
+      return null; // senderIdentityKey ist autoritativ; kein Refetch sinnvoll
     }
   }
 
@@ -76,7 +78,7 @@ export async function decryptMessage(
       const fresh = await fetchBundle(msg.senderId);
       return await attempt(fresh.identityKey);
     } catch {
-      return DECRYPT_FALLBACK;
+      return null;
     }
   }
 }

@@ -2,11 +2,12 @@
 // encMediaKey der Nachricht abgeleitet, dann jedes Medium geladen + entschlüsselt (Object-URL).
 // Bilder → <img>, Videos → <video controls>. Ohne Media-Items/Key → dezenter Platzhalter.
 import { useEffect, useState } from "react";
+import { useI18n } from "../../i18n";
 import { loadDecryptedMedia } from "../../api/media";
 import { decryptIncomingMediaKey } from "../../crypto/messages";
 import { useAuthStore } from "../../store/authStore";
 import type { ChatMessage } from "../../store/chatHelpers";
-import { mediaPlaceholder } from "../../store/chatHelpers";
+import { mediaPlaceholderKey } from "../../store/chatHelpers";
 import Lightbox from "./Lightbox";
 import { downloadObjectUrl, mediaFilename } from "./download";
 
@@ -15,6 +16,7 @@ function isVideo(mime: string | null): boolean {
 }
 
 export default function MediaView({ msg }: { msg: ChatMessage }) {
+  const { t } = useI18n();
   const identityPriv = useAuthStore((s) => s.identityPriv);
   const [urls, setUrls] = useState<Record<string, string | null>>({});
   const [failed, setFailed] = useState(false);
@@ -72,7 +74,7 @@ export default function MediaView({ msg }: { msg: ChatMessage }) {
   }
 
   if (msg.media.length === 0 || failed) {
-    return <div className="bubble-media">{mediaPlaceholder(msg.type)}</div>;
+    return <div className="bubble-media">{t(mediaPlaceholderKey(msg.type))}</div>;
   }
 
   return (
@@ -86,7 +88,7 @@ export default function MediaView({ msg }: { msg: ChatMessage }) {
           if (url === null) {
             return (
               <div key={item.id} className="bubble-media">
-                {mediaPlaceholder(msg.type)}
+                {t(mediaPlaceholderKey(msg.type))}
               </div>
             );
           }
@@ -106,8 +108,8 @@ export default function MediaView({ msg }: { msg: ChatMessage }) {
               )}
               <button
                 className="bubble-media-download"
-                title="Herunterladen"
-                aria-label="Herunterladen"
+                title={t("media.download")}
+                aria-label={t("media.download")}
                 onClick={(e) => {
                   e.stopPropagation();
                   downloadObjectUrl(url, filename);

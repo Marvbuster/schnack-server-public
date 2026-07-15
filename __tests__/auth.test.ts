@@ -180,49 +180,50 @@ function reqWith(headers: Record<string, string>, path = '/api/x'): NextRequest 
 describe('getAuthFromRequest (mutation hardening)', () => {
   // Kills mutant flipping `!authHeader?.startsWith('Bearer ')` or removing guard:
   // missing header → null.
-  it('returns null when Authorization header is absent', () => {
-    expect(getAuthFromRequest(reqWith({}))).toBeNull();
+  it('returns null when Authorization header is absent', async () => {
+    expect(await getAuthFromRequest(reqWith({}))).toBeNull();
   });
 
   // Kills mutant that drops the 'Bearer ' prefix check (e.g. accepting any scheme).
-  it('returns null for a non-Bearer scheme', () => {
+  it('returns null for a non-Bearer scheme', async () => {
     const token = generateAccessToken({ userId: 'u', email: 'e@x.de' });
-    expect(getAuthFromRequest(reqWith({ Authorization: `Basic ${token}` }))).toBeNull();
+    expect(await getAuthFromRequest(reqWith({ Authorization: `Basic ${token}` }))).toBeNull();
   });
 
   // Kills off-by-one mutant on `slice(7)` (e.g. slice(6) or slice(8)):
   // a correctly-prefixed valid token must decode to the exact payload.
-  it('extracts and verifies a valid Bearer token (slice offset correct)', () => {
+  it('extracts and verifies a valid Bearer token (slice offset correct)', async () => {
     const token = generateAccessToken({ userId: 'user-42', email: 'me@here.de' });
-    const auth = getAuthFromRequest(reqWith({ Authorization: `Bearer ${token}` }));
+    const auth = await getAuthFromRequest(reqWith({ Authorization: `Bearer ${token}` }));
     expect(auth).toEqual({ userId: 'user-42', email: 'me@here.de' });
   });
 
   // If slice were off by one the token would be corrupted → verify throws → null.
   // This pins that the happy path is NOT null, complementing the test above.
-  it('returns non-null only when the offset yields a verifiable token', () => {
+  it('returns non-null only when the offset yields a verifiable token', async () => {
     const token = generateAccessToken({ userId: 'u', email: 'e@x.de' });
-    expect(getAuthFromRequest(reqWith({ Authorization: `Bearer ${token}` }))).not.toBeNull();
+    expect(await getAuthFromRequest(reqWith({ Authorization: `Bearer ${token}` }))).not.toBeNull();
   });
 
   // Kills mutant in the catch branch that returns the user instead of null,
   // or removes the try/catch: a garbage token must yield null, not throw.
-  it('returns null (does not throw) for an invalid token', () => {
-    expect(getAuthFromRequest(reqWith({ Authorization: 'Bearer not.a.jwt' }))).toBeNull();
+  it('returns null (does not throw) for an invalid token', async () => {
+    expect(await getAuthFromRequest(reqWith({ Authorization: 'Bearer not.a.jwt' }))).toBeNull();
   });
 });
 
 // --- requireAuth: throw-vs-return mutants ---
 describe('requireAuth (mutation hardening)', () => {
   // Kills mutant flipping the `if (!user)` guard or removing the throw.
-  it('throws Unauthorized when no valid auth is present', () => {
-    expect(() => requireAuth(reqWith({}))).toThrow('Unauthorized');
+  // requireAuth is async now → missing auth REJECTS rather than throwing sync.
+  it('throws Unauthorized when no valid auth is present', async () => {
+    await expect(requireAuth(reqWith({}))).rejects.toThrow('Unauthorized');
   });
 
   // Kills mutant that always throws: a valid token must return the user.
-  it('returns the auth user for a valid Bearer token', () => {
+  it('returns the auth user for a valid Bearer token', async () => {
     const token = generateAccessToken({ userId: 'ok', email: 'a@b.de' });
-    expect(requireAuth(reqWith({ Authorization: `Bearer ${token}` }))).toEqual({
+    expect(await requireAuth(reqWith({ Authorization: `Bearer ${token}` }))).toEqual({
       userId: 'ok',
       email: 'a@b.de',
     });
@@ -309,12 +310,12 @@ describe('getAuthFromRequest logging branches (mutation hardening)', () => {
     return new NextRequest(`http://localhost${path}`, { headers });
   }
 
-  it('logs the TokenExpiredError branch with the expired message + path', () => {
+  it('logs the TokenExpiredError branch with the expired message + path', async () => {
     const spy = vi.spyOn(logger, 'auth').mockImplementation(() => {});
     const expired = jwt.sign({ userId: 'u', email: 'e@x.de' }, TEST_SECRET, {
       expiresIn: -10,
     });
-    const result = getAuthFromRequest(
+    const result = await getAuthFromRequest(
       reqWithPath({ Authorization: `Bearer ${expired}` }, '/api/messages'),
     );
     expect(result).toBeNull();
@@ -323,9 +324,9 @@ describe('getAuthFromRequest logging branches (mutation hardening)', () => {
     expect(spy).toHaveBeenCalledWith('Token expired → 401 /api/messages');
   });
 
-  it('logs the INVALID branch (not the expired branch) with error meta + path', () => {
+  it('logs the INVALID branch (not the expired branch) with error meta + path', async () => {
     const spy = vi.spyOn(logger, 'auth').mockImplementation(() => {});
-    const result = getAuthFromRequest(
+    const result = await getAuthFromRequest(
       reqWithPath({ Authorization: 'Bearer not.a.real.jwt' }, '/api/conversations'),
     );
     expect(result).toBeNull();
@@ -339,12 +340,12 @@ describe('getAuthFromRequest logging branches (mutation hardening)', () => {
     expect((meta as any).error.length).toBeGreaterThan(0);
   });
 
-  it('uses the EXPIRED message wording, never the invalid wording, for expired tokens', () => {
+  it('uses the EXPIRED message wording, never the invalid wording, for expired tokens', async () => {
     const spy = vi.spyOn(logger, 'auth').mockImplementation(() => {});
     const expired = jwt.sign({ userId: 'u', email: 'e@x.de' }, TEST_SECRET, {
       expiresIn: -1,
     });
-    getAuthFromRequest(reqWithPath({ Authorization: `Bearer ${expired}` }, '/p'));
+    await getAuthFromRequest(reqWithPath({ Authorization: `Bearer ${expired}` }, '/p'));
     const [message, meta] = spy.mock.calls[0];
     // Kills the EqualityOperator flip (=== → !==) and the if(true)/if(false)
     // conditionals on l.58: expired MUST take the first branch.
@@ -355,22 +356,22 @@ describe('getAuthFromRequest logging branches (mutation hardening)', () => {
     expect(meta).toBeUndefined();
   });
 
-  it('does NOT log when the Authorization scheme is not Bearer (Bearer-prefix guard)', () => {
+  it('does NOT log when the Authorization scheme is not Bearer (Bearer-prefix guard)', async () => {
     const spy = vi.spyOn(logger, 'auth').mockImplementation(() => {});
     const token = generateAccessToken({ userId: 'u', email: 'e@x.de' });
     // Correct code returns null BEFORE the try/catch → no log. The
     // startsWith('') mutant (l.48) would enter the try, fail verify and LOG.
-    const result = getAuthFromRequest(reqWithPath({ Authorization: `Basic ${token}` }, '/x'));
+    const result = await getAuthFromRequest(reqWithPath({ Authorization: `Basic ${token}` }, '/x'));
     expect(result).toBeNull();
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it('falls back to "?" path when nextUrl pathname is unavailable', () => {
+  it('falls back to "?" path when nextUrl pathname is unavailable', async () => {
     const spy = vi.spyOn(logger, 'auth').mockImplementation(() => {});
     // Build a request, then strip the pathname so the `|| '?'` fallback fires.
     const req = reqWithPath({ Authorization: 'Bearer garbage.token.here' }, '/real');
     Object.defineProperty(req, 'nextUrl', { value: undefined, configurable: true });
-    getAuthFromRequest(req);
+    await getAuthFromRequest(req);
     const [message] = spy.mock.calls[0];
     // Kills the `|| '?'` LogicalOperator/Conditional mutants AND the OptionalChaining
     // mutant (`nextUrl.pathname` would throw a TypeError → no log). The fallback

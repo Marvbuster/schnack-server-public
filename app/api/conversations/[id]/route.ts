@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { checkGroupRole } from '@/lib/group-permissions';
 import { maskPresence } from '@/lib/privacy';
+import { apiError } from '@/lib/i18n';
 
 // GET: Conversation detail
 export async function GET(
@@ -11,7 +12,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
 
     const participant = await prisma.conversationParticipant.findUnique({
@@ -22,7 +23,7 @@ export async function GET(
     // LESEN — nur die Participant-Row muss existieren (nie Mitglied → 403). Der eigene
     // Mitgliedsstatus geht als isMember mit (Android bezieht ihn hier, LIVE-Archiv-Zustand).
     if (!participant) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'CONV_FORBIDDEN', 403);
     }
 
     // SNAPSHOT-NÄHERUNG (Spec group-join-v2 §6): Ein Ex-Mitglied (leftAt != null) sieht
@@ -50,7 +51,7 @@ export async function GET(
     });
 
     if (!conversation) {
-      return NextResponse.json({ error: 'Nicht gefunden' }, { status: 404 });
+      return apiError(request, 'CONV_NOT_FOUND', 404);
     }
 
     return NextResponse.json({
@@ -65,7 +66,7 @@ export async function GET(
       },
     });
   } catch {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return apiError(request, 'AUTH_UNAUTHORIZED', 401);
   }
 }
 
@@ -75,7 +76,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
     const body = await request.json();
 
@@ -84,13 +85,13 @@ export async function PATCH(
     });
 
     if (!conversation || conversation.type !== 'GROUP') {
-      return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
+      return apiError(request, 'GROUP_NOT_FOUND', 404);
     }
 
     // Info bearbeiten darf ADMIN ODER MODERATOR (Rollen/Löschen bleibt ADMIN-only).
     const perm = await checkGroupRole(conversationId, auth.userId, 'MODERATOR');
     if (!perm.ok) {
-      return NextResponse.json({ error: perm.error }, { status: perm.status });
+      return apiError(request, perm.code, perm.status);
     }
 
     const updateData: Record<string, unknown> = {};
@@ -101,10 +102,7 @@ export async function PATCH(
     // als Gruppenbild eintragen, die der GET-Resolver dann brav signieren würde.
     if ('avatarUrl' in body) {
       if (body.avatarUrl !== null) {
-        return NextResponse.json(
-          { error: 'avatarUrl kann nur entfernt werden (null) — Upload über POST /avatar' },
-          { status: 400 },
-        );
+        return apiError(request, 'GROUP_INVALID_REQUEST', 400);
       }
       updateData.avatarUrl = null;
     }
@@ -124,9 +122,9 @@ export async function PATCH(
     return NextResponse.json({ data: updated });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Gruppe konnte nicht aktualisiert werden');
+    return handleRouteError(request, err, 'Gruppe konnte nicht aktualisiert werden');
   }
 }
 

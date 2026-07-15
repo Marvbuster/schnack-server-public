@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // POST /api/messages/delivered — Batch-Zustellbestätigung (Spec §A1).
 //
@@ -11,7 +12,7 @@ import { handleRouteError } from '@/lib/route-utils';
 // Socket-Pfad (`server.js` message:delivered → message:delivered-ack).
 export async function POST(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const body = await request.json();
 
     const messageIds: unknown = body?.messageIds;
@@ -21,10 +22,7 @@ export async function POST(request: NextRequest) {
       messageIds.length > 200 ||
       !messageIds.every((id) => typeof id === 'string')
     ) {
-      return NextResponse.json(
-        { error: 'messageIds (1–200 Strings) erforderlich' },
-        { status: 400 },
-      );
+      return apiError(request, 'MSG_INVALID_REQUEST', 400);
     }
 
     // 1. Nachrichten laden (nur Metadaten für Ack + Sender-Filter).
@@ -77,8 +75,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: { updated: pendingIds.size } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Zustellbestätigung fehlgeschlagen');
+    return handleRouteError(request, err, 'Zustellbestätigung fehlgeschlagen');
   }
 }

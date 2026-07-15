@@ -22,6 +22,7 @@ import {
 const {
   userFindUnique,
   userUpdate,
+  refreshTokenUpdateMany,
   contactFindUnique,
   settingsFindUnique,
   settingsCreate,
@@ -35,6 +36,7 @@ const {
 } = vi.hoisted(() => ({
   userFindUnique: vi.fn(),
   userUpdate: vi.fn(),
+  refreshTokenUpdateMany: vi.fn(),
   contactFindUnique: vi.fn(),
   participantFindFirst: vi.fn(),
   settingsFindUnique: vi.fn(),
@@ -50,6 +52,8 @@ const {
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     user: { findUnique: userFindUnique, update: userUpdate },
+    // Token-Widerruf (Audit #16): email/password-Change revoked jetzt bestehende Sessions.
+    refreshToken: { updateMany: refreshTokenUpdateMany },
     contact: { findUnique: contactFindUnique },
     conversationParticipant: { findFirst: participantFindFirst },
     userSettings: {
@@ -109,7 +113,7 @@ describe('GET /api/users/[id]', () => {
       params({ id: OTHER_ID }),
     );
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Unauthorized');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(userFindUnique).not.toHaveBeenCalled();
   });
 
@@ -120,7 +124,7 @@ describe('GET /api/users/[id]', () => {
       params({ id: OTHER_ID }),
     );
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe('Nutzer nicht gefunden');
+    expect((await res.json()).code).toBe('ACCOUNT_USER_NOT_FOUND');
   });
 
   it('200 returns public profile + isContact/isBlocked, NO passwordHash leak', async () => {
@@ -261,7 +265,7 @@ describe('GET /api/users/[id]', () => {
     );
     // Auth succeeded; only the DB query failed → handleRouteError 500.
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Nutzer konnte nicht geladen werden');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -340,7 +344,7 @@ describe('PATCH /api/users/me', () => {
       makeRequest('/api/users/me', { method: 'PATCH', body: { name: 'x' } }),
     );
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Unauthorized');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(userUpdate).not.toHaveBeenCalled();
   });
 
@@ -389,7 +393,7 @@ describe('PATCH /api/users/me', () => {
         }),
       );
       expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe('Name darf nicht leer sein');
+      expect((await res.json()).code).toBe('ACCOUNT_NAME_REQUIRED');
     }
     // Never reaches Prisma:
     expect(userUpdate).not.toHaveBeenCalled();
@@ -403,7 +407,7 @@ describe('PATCH /api/users/me', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Name darf nicht leer sein');
+    expect((await res.json()).code).toBe('ACCOUNT_NAME_REQUIRED');
     expect(userUpdate).not.toHaveBeenCalled();
   });
 
@@ -441,7 +445,7 @@ describe('PATCH /api/users/me', () => {
       }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Profil-Update fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 
   it('malformed JSON body → 500 (json() throws → handleRouteError, not masked as 401)', async () => {
@@ -454,7 +458,7 @@ describe('PATCH /api/users/me', () => {
     // Auth succeeded; the SyntaxError from request.json() is a server-side
     // failure → 500, consistent with the [id] and settings routes.
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Profil-Update fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -466,7 +470,7 @@ describe('GET /api/users/me/settings', () => {
   it('401 when unauthenticated', async () => {
     const res = await getSettings(makeRequest('/api/users/me/settings'));
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Unauthorized');
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
   });
 
   it('returns existing settings (no create)', async () => {
@@ -502,7 +506,7 @@ describe('GET /api/users/me/settings', () => {
     settingsFindUnique.mockRejectedValue(new Error('db down'));
     const res = await getSettings(authedRequest('/api/users/me/settings', USER_ID));
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Einstellungen konnten nicht geladen werden');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -611,7 +615,7 @@ describe('PATCH /api/users/me/settings', () => {
     );
     // Auth succeeded; request.json() throws a SyntaxError → 500, not 401.
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Einstellungen konnten nicht gespeichert werden');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -642,7 +646,7 @@ describe('POST /api/users/me/avatar', () => {
     });
     const res = await postAvatar(req);
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Datei erforderlich');
+    expect((await res.json()).code).toBe('ACCOUNT_AVATAR_FILE_REQUIRED');
   });
 
   it('413 when file exceeds 10MB', async () => {
@@ -655,7 +659,7 @@ describe('POST /api/users/me/avatar', () => {
     });
     const res = await postAvatar(req);
     expect(res.status).toBe(413);
-    expect((await res.json()).error).toBe('Datei zu groß (max 10MB)');
+    expect((await res.json()).code).toBe('ACCOUNT_AVATAR_TOO_LARGE');
   });
 
   it('400 when file is not an image', async () => {
@@ -668,7 +672,7 @@ describe('POST /api/users/me/avatar', () => {
     });
     const res = await postAvatar(req);
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Nur Bilddateien erlaubt');
+    expect((await res.json()).code).toBe('ACCOUNT_AVATAR_INVALID_TYPE');
   });
 
   it('200 processes image, uploads under avatars/<userId>/ and stores key', async () => {
@@ -719,7 +723,7 @@ describe('POST /api/users/me/avatar', () => {
     });
     const res = await postAvatar(req);
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Avatar-Upload fehlgeschlagen');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -740,7 +744,7 @@ describe('GET /api/users/me/avatar', () => {
       authedRequest(`/api/users/me/avatar?userId=${OTHER_ID}`, USER_ID),
     );
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe('Kein Zugriff');
+    expect((await res.json()).code).toBe('ACCOUNT_AVATAR_ACCESS_DENIED');
     expect(getSignedDownloadUrlMock).not.toHaveBeenCalled();
   });
 
@@ -760,7 +764,7 @@ describe('GET /api/users/me/avatar', () => {
     userFindUnique.mockResolvedValue({ avatarUrl: null });
     const res = await getAvatar(authedRequest('/api/users/me/avatar', USER_ID));
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe('Kein Avatar vorhanden');
+    expect((await res.json()).code).toBe('ACCOUNT_AVATAR_NOT_FOUND');
   });
 
   it('200 returns a signed url + expiresIn for own avatar', async () => {
@@ -824,7 +828,7 @@ describe('PATCH /api/users/me/avatar', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Ungültiger Avatar-Key');
+    expect((await res.json()).code).toBe('ACCOUNT_AVATAR_INVALID_KEY');
     expect(userUpdate).not.toHaveBeenCalled();
   });
 
@@ -836,7 +840,7 @@ describe('PATCH /api/users/me/avatar', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Ungültiger Avatar-Key');
+    expect((await res.json()).code).toBe('ACCOUNT_AVATAR_INVALID_KEY');
     expect(userUpdate).not.toHaveBeenCalled();
   });
 
@@ -881,7 +885,7 @@ describe('PATCH /api/users/me/email', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Ungültige Email-Adresse');
+    expect((await res.json()).code).toBe('ACCOUNT_EMAIL_INVALID');
     expect(userFindUnique).not.toHaveBeenCalled();
   });
 
@@ -893,7 +897,7 @@ describe('PATCH /api/users/me/email', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Ungültige Email-Adresse');
+    expect((await res.json()).code).toBe('ACCOUNT_EMAIL_INVALID');
   });
 
   it('404 when authed user record missing', async () => {
@@ -905,7 +909,7 @@ describe('PATCH /api/users/me/email', () => {
       }),
     );
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe('Nutzer nicht gefunden');
+    expect((await res.json()).code).toBe('ACCOUNT_USER_NOT_FOUND');
   });
 
   it('401 when current password is wrong (real bcrypt compare)', async () => {
@@ -921,7 +925,7 @@ describe('PATCH /api/users/me/email', () => {
       }),
     );
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Aktuelles Passwort ist falsch');
+    expect((await res.json()).code).toBe('ACCOUNT_CURRENT_PASSWORD_WRONG');
     expect(userUpdate).not.toHaveBeenCalled();
   });
 
@@ -938,7 +942,7 @@ describe('PATCH /api/users/me/email', () => {
       }),
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Das ist bereits deine Email-Adresse');
+    expect((await res.json()).code).toBe('ACCOUNT_EMAIL_UNCHANGED');
   });
 
   it('409 when target email already registered', async () => {
@@ -952,7 +956,7 @@ describe('PATCH /api/users/me/email', () => {
       }),
     );
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toBe('Diese Email ist bereits registriert');
+    expect((await res.json()).code).toBe('ACCOUNT_EMAIL_TAKEN');
     expect(userUpdate).not.toHaveBeenCalled();
   });
 
@@ -980,6 +984,13 @@ describe('PATCH /api/users/me/email', () => {
     const body = await res.json();
     expect(body.data.email).toBe('new@test.de');
     expect(userUpdate.mock.calls[0][0].where).toEqual({ id: USER_ID });
+    // Token-Widerruf (Audit #16): tokenVersion-Bump + RefreshToken-Revoke bei E-Mail-Change.
+    expect(userUpdate.mock.calls[0][0].data.tokenVersion).toEqual({ increment: 1 });
+    expect(userUpdate.mock.calls[0][0].data.email).toBe('new@test.de');
+    expect(refreshTokenUpdateMany).toHaveBeenCalledWith({
+      where: { userId: USER_ID, revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
     expect(JSON.stringify(body)).not.toMatch(/password/i);
   });
 
@@ -996,7 +1007,7 @@ describe('PATCH /api/users/me/email', () => {
       }),
     );
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Aktuelles Passwort ist falsch');
+    expect((await res.json()).code).toBe('ACCOUNT_CURRENT_PASSWORD_WRONG');
   });
 
   it('500 when update throws (handleRouteError generic message)', async () => {
@@ -1011,7 +1022,7 @@ describe('PATCH /api/users/me/email', () => {
       }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Email konnte nicht geändert werden');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });
 
@@ -1039,7 +1050,7 @@ describe('PATCH /api/users/me/password', () => {
       }),
     );
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe('Nutzer nicht gefunden');
+    expect((await res.json()).code).toBe('ACCOUNT_USER_NOT_FOUND');
   });
 
   it('401 when current password wrong', async () => {
@@ -1051,7 +1062,7 @@ describe('PATCH /api/users/me/password', () => {
       }),
     );
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe('Aktuelles Passwort ist falsch');
+    expect((await res.json()).code).toBe('ACCOUNT_CURRENT_PASSWORD_WRONG');
     expect(userUpdate).not.toHaveBeenCalled();
   });
 
@@ -1115,6 +1126,12 @@ describe('PATCH /api/users/me/password', () => {
     // stored value is a bcrypt hash, never the cleartext:
     expect(call.data.password).not.toBe('Newpass1');
     expect(call.data.password).toMatch(/^\$2[aby]\$/);
+    // Token-Widerruf (Audit #16): tokenVersion-Bump + RefreshToken-Revoke bei Passwort-Change.
+    expect(call.data.tokenVersion).toEqual({ increment: 1 });
+    expect(refreshTokenUpdateMany).toHaveBeenCalledWith({
+      where: { userId: USER_ID, revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
     expect(JSON.stringify(body)).not.toMatch(/Newpass1/);
   });
 
@@ -1128,6 +1145,6 @@ describe('PATCH /api/users/me/password', () => {
       }),
     );
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Passwort konnte nicht geändert werden');
+    expect((await res.json()).code).toBe('SRV_INTERNAL');
   });
 });

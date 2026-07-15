@@ -175,9 +175,7 @@ describe('POST /api/auth/login', () => {
       makeRequest('/api/auth/login', { method: 'POST', body: { email: 'a@b.de' } }),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({
-      error: 'Email und Passwort sind erforderlich',
-    });
+    expect((await res.json()).code).toBe('AUTH_MISSING_CREDENTIALS');
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
 
@@ -190,7 +188,7 @@ describe('POST /api/auth/login', () => {
       }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Ungültige Anmeldedaten' });
+    expect((await res.json()).code).toBe('AUTH_INVALID_CREDENTIALS');
   });
 
   it('401 when isActive === false — short-circuits before password compare', async () => {
@@ -204,7 +202,7 @@ describe('POST /api/auth/login', () => {
       }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Ungültige Anmeldedaten' });
+    expect((await res.json()).code).toBe('AUTH_INVALID_CREDENTIALS');
     // isOnline side-effect must NOT fire for a deactivated account.
     expect(prismaMock.user.update).not.toHaveBeenCalled();
     expect(prismaMock.refreshToken.create).not.toHaveBeenCalled();
@@ -220,7 +218,7 @@ describe('POST /api/auth/login', () => {
       }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Ungültige Anmeldedaten' });
+    expect((await res.json()).code).toBe('AUTH_INVALID_CREDENTIALS');
     expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
 
@@ -302,7 +300,7 @@ describe('POST /api/auth/login', () => {
       }),
     );
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Anmeldung fehlgeschlagen' });
+    expect(await res.json()).toEqual({ error: 'Ein Fehler ist aufgetreten', code: 'SRV_INTERNAL' });
   });
 });
 
@@ -316,7 +314,7 @@ describe('POST /api/auth/refresh', () => {
       makeRequest('/api/auth/refresh', { method: 'POST', body: {} }),
     );
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Refresh Token erforderlich' });
+    expect((await res.json()).code).toBe('AUTH_REFRESH_TOKEN_REQUIRED');
     expect(prismaMock.refreshToken.findUnique).not.toHaveBeenCalled();
   });
 
@@ -326,9 +324,7 @@ describe('POST /api/auth/refresh', () => {
       makeRequest('/api/auth/refresh', { method: 'POST', body: { refreshToken: 'x' } }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({
-      error: 'Ungültiger oder abgelaufener Refresh Token',
-    });
+    expect((await res.json()).code).toBe('AUTH_REFRESH_TOKEN_INVALID');
   });
 
   it('401 when token revoked — exact message', async () => {
@@ -342,9 +338,7 @@ describe('POST /api/auth/refresh', () => {
       makeRequest('/api/auth/refresh', { method: 'POST', body: { refreshToken: 'x' } }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({
-      error: 'Ungültiger oder abgelaufener Refresh Token',
-    });
+    expect((await res.json()).code).toBe('AUTH_REFRESH_TOKEN_INVALID');
     expect(prismaMock.refreshToken.update).not.toHaveBeenCalled();
   });
 
@@ -359,9 +353,7 @@ describe('POST /api/auth/refresh', () => {
       makeRequest('/api/auth/refresh', { method: 'POST', body: { refreshToken: 'x' } }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({
-      error: 'Ungültiger oder abgelaufener Refresh Token',
-    });
+    expect((await res.json()).code).toBe('AUTH_REFRESH_TOKEN_INVALID');
   });
 
   it('401 when user deactivated — distinct exact message', async () => {
@@ -375,7 +367,7 @@ describe('POST /api/auth/refresh', () => {
       makeRequest('/api/auth/refresh', { method: 'POST', body: { refreshToken: 'x' } }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Konto ist deaktiviert' });
+    expect((await res.json()).code).toBe('AUTH_ACCOUNT_DISABLED');
     expect(prismaMock.refreshToken.update).not.toHaveBeenCalled();
   });
 
@@ -420,7 +412,8 @@ describe('POST /api/auth/refresh', () => {
     );
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({
-      error: 'Token-Aktualisierung fehlgeschlagen',
+      error: 'Ein Fehler ist aufgetreten',
+      code: 'SRV_INTERNAL',
     });
   });
 });
@@ -433,7 +426,7 @@ describe('GET /api/auth/me', () => {
   it('401 when no Authorization header (requireAuth throws → catch)', async () => {
     const res = await meGET(makeRequest('/api/auth/me'));
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
 
@@ -441,7 +434,7 @@ describe('GET /api/auth/me', () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
     const res = await meGET(authedRequest('/api/auth/me', 'u1'));
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: 'Nutzer nicht gefunden' });
+    expect((await res.json()).code).toBe('AUTH_USER_NOT_FOUND');
   });
 
   it('happy path: 200 returns scoped self (where:{id:auth.userId}), no password select/leak', async () => {
@@ -487,7 +480,7 @@ describe('POST /api/auth/logout', () => {
       makeRequest('/api/auth/logout', { method: 'POST', body: {} }),
     );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect((await res.json()).code).toBe('AUTH_UNAUTHORIZED');
     expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
 

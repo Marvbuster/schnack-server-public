@@ -2,6 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { useUiI18n } from '@/lib/i18n/ui/provider';
+import type { UiKey } from '@/lib/i18n/ui';
 
 interface AdminUser {
   id: string;
@@ -10,12 +12,13 @@ interface AdminUser {
 }
 
 // TTL-Dropdown (Spec §4): Ohne Ablauf / 24 h / 3 Tage / 7 Tage / 30 Tage.
-const TTL_OPTIONS: { label: string; hours: number | null }[] = [
-  { label: 'Ohne Ablauf', hours: null },
-  { label: '24 Stunden', hours: 24 },
-  { label: '3 Tage', hours: 72 },
-  { label: '7 Tage', hours: 168 },
-  { label: '30 Tage', hours: 720 },
+// Labels als i18n-Keys (Auflösung im Render via useUiI18n).
+const TTL_OPTIONS: { labelKey: UiKey; hours: number | null }[] = [
+  { labelKey: 'admin.broadcast.ttl_none', hours: null },
+  { labelKey: 'admin.broadcast.ttl_24h', hours: 24 },
+  { labelKey: 'admin.broadcast.ttl_3d', hours: 72 },
+  { labelKey: 'admin.broadcast.ttl_7d', hours: 168 },
+  { labelKey: 'admin.broadcast.ttl_30d', hours: 720 },
 ];
 
 const inputClass =
@@ -23,6 +26,7 @@ const inputClass =
 
 export function BroadcastForm() {
   const router = useRouter();
+  const { t } = useUiI18n();
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -67,21 +71,23 @@ export function BroadcastForm() {
     const trimmedTitle = title.trim();
     const trimmedContent = content.trim();
     if (!trimmedTitle || !trimmedContent) {
-      setError('Titel und Text sind erforderlich.');
+      setError(t('admin.broadcast.error_required'));
       return;
     }
     if (linkUrl.trim() && !linkUrl.trim().startsWith('https://')) {
-      setError('Link muss mit https:// beginnen.');
+      setError(t('admin.broadcast.error_https'));
       return;
     }
     if (audience === 'select' && selectedIds.size === 0) {
-      setError('Bitte mindestens einen Empfänger auswählen.');
+      setError(t('admin.broadcast.error_no_recipient'));
       return;
     }
 
     const recipientLabel =
-      audience === 'all' ? 'alle Nutzer' : `${selectedIds.size} Nutzer`;
-    if (!confirm(`An ${recipientLabel} senden?`)) return;
+      audience === 'all'
+        ? t('admin.broadcast.audience_all_label')
+        : t('admin.broadcast.audience_count', { count: selectedIds.size });
+    if (!confirm(t('admin.broadcast.send_confirm', { recipient: recipientLabel }))) return;
 
     const body: Record<string, unknown> = {
       title: trimmedTitle,
@@ -101,7 +107,7 @@ export function BroadcastForm() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Senden fehlgeschlagen');
+        setError(data.error || t('admin.broadcast.send_failed'));
         return;
       }
       // Formular zurücksetzen + Historie neu laden.
@@ -115,7 +121,7 @@ export function BroadcastForm() {
       setSearch('');
       router.refresh();
     } catch {
-      setError('Verbindungsfehler');
+      setError(t('admin.common.connection_error'));
     } finally {
       setSending(false);
     }
@@ -130,32 +136,32 @@ export function BroadcastForm() {
       )}
 
       <div>
-        <label className="block text-sm text-neutral-400 mb-1">Titel</label>
+        <label className="block text-sm text-neutral-400 mb-1">{t('admin.common.title')}</label>
         <input
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           maxLength={120}
-          placeholder="Kurze Überschrift"
+          placeholder={t('admin.broadcast.placeholder_title')}
           className={inputClass}
         />
       </div>
 
       <div>
-        <label className="block text-sm text-neutral-400 mb-1">Text</label>
+        <label className="block text-sm text-neutral-400 mb-1">{t('admin.broadcast.label_text')}</label>
         <textarea
           value={content}
           onChange={(e) => setContent(e.target.value)}
           maxLength={4000}
           rows={4}
-          placeholder="Volltext der Ankündigung"
+          placeholder={t('admin.broadcast.placeholder_content')}
           className={inputClass}
         />
       </div>
 
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <label className="block text-sm text-neutral-400 mb-1">Link-URL (optional)</label>
+          <label className="block text-sm text-neutral-400 mb-1">{t('admin.broadcast.label_link_url')}</label>
           <input
             type="text"
             value={linkUrl}
@@ -165,27 +171,27 @@ export function BroadcastForm() {
           />
         </div>
         <div>
-          <label className="block text-sm text-neutral-400 mb-1">Button-Label (optional)</label>
+          <label className="block text-sm text-neutral-400 mb-1">{t('admin.broadcast.label_link_label')}</label>
           <input
             type="text"
             value={linkLabel}
             onChange={(e) => setLinkLabel(e.target.value)}
-            placeholder="Mehr erfahren"
+            placeholder={t('admin.broadcast.placeholder_link_label')}
             className={inputClass}
           />
         </div>
       </div>
 
       <div>
-        <label className="block text-sm text-neutral-400 mb-1">Ablauf (TTL)</label>
+        <label className="block text-sm text-neutral-400 mb-1">{t('admin.broadcast.label_ttl')}</label>
         <select
           value={ttlHours == null ? '' : String(ttlHours)}
           onChange={(e) => setTtlHours(e.target.value === '' ? null : Number(e.target.value))}
           className={inputClass}
         >
           {TTL_OPTIONS.map((opt) => (
-            <option key={opt.label} value={opt.hours == null ? '' : String(opt.hours)}>
-              {opt.label}
+            <option key={opt.labelKey} value={opt.hours == null ? '' : String(opt.hours)}>
+              {t(opt.labelKey)}
             </option>
           ))}
         </select>
@@ -193,7 +199,7 @@ export function BroadcastForm() {
 
       {/* Empfänger */}
       <div>
-        <label className="block text-sm text-neutral-400 mb-2">Empfänger</label>
+        <label className="block text-sm text-neutral-400 mb-2">{t('admin.broadcast.label_recipients')}</label>
         <div className="flex gap-4 mb-2">
           <label className="flex items-center gap-2 text-sm text-neutral-300">
             <input
@@ -202,7 +208,7 @@ export function BroadcastForm() {
               checked={audience === 'all'}
               onChange={() => setAudience('all')}
             />
-            Alle Nutzer
+            {t('admin.broadcast.audience_all')}
           </label>
           <label className="flex items-center gap-2 text-sm text-neutral-300">
             <input
@@ -211,7 +217,7 @@ export function BroadcastForm() {
               checked={audience === 'select'}
               onChange={() => setAudience('select')}
             />
-            Auswählen
+            {t('admin.broadcast.audience_select')}
           </label>
         </div>
 
@@ -221,10 +227,10 @@ export function BroadcastForm() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Name oder E-Mail suchen…"
+              placeholder={t('admin.users.search_placeholder')}
               className={`${inputClass} mb-2`}
             />
-            <p className="text-xs text-neutral-600 mb-2">{selectedIds.size} ausgewählt</p>
+            <p className="text-xs text-neutral-600 mb-2">{t('admin.broadcast.selected_count', { count: selectedIds.size })}</p>
             <div className="max-h-56 overflow-y-auto divide-y divide-neutral-800/50">
               {users.map((u) => (
                 <label
@@ -241,7 +247,7 @@ export function BroadcastForm() {
                 </label>
               ))}
               {users.length === 0 && (
-                <p className="text-neutral-600 text-xs py-2">Keine Nutzer gefunden.</p>
+                <p className="text-neutral-600 text-xs py-2">{t('admin.broadcast.no_users')}</p>
               )}
             </div>
           </div>
@@ -253,7 +259,7 @@ export function BroadcastForm() {
         disabled={sending}
         className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-600/50 text-white text-sm font-medium rounded-lg transition-colors"
       >
-        {sending ? 'Senden…' : 'Ankündigung senden'}
+        {sending ? t('admin.common.sending') : t('admin.broadcast.send_button')}
       </button>
     </form>
   );

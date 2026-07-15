@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthFromRequest } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // GET: Get user settings
 export async function GET(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     let settings = await prisma.userSettings.findUnique({
@@ -30,14 +31,14 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (err) {
-    return handleRouteError(err, 'Einstellungen konnten nicht geladen werden');
+    return handleRouteError(request, err, 'Einstellungen konnten nicht geladen werden');
   }
 }
 
 // PATCH: Update user settings
 export async function PATCH(request: NextRequest) {
-  const auth = getAuthFromRequest(request);
-  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await getAuthFromRequest(request);
+  if (!auth) return apiError(request, 'AUTH_UNAUTHORIZED', 401);
 
   try {
     const body = await request.json();
@@ -69,6 +70,6 @@ export async function PATCH(request: NextRequest) {
       },
     });
   } catch (err) {
-    return handleRouteError(err, 'Einstellungen konnten nicht gespeichert werden');
+    return handleRouteError(request, err, 'Einstellungen konnten nicht gespeichert werden');
   }
 }

@@ -4,12 +4,13 @@ import { prisma } from '@/lib/prisma';
 import { uploadToS3, buildFileS3Key } from '@/lib/upload/s3';
 import { v4 as uuidv4 } from 'uuid';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 const MAX_SIZE = parseInt(process.env.MAX_FILE_SIZE || '52428800'); // 50MB
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
 
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
@@ -19,10 +20,7 @@ export async function POST(request: NextRequest) {
     const size = parseInt(formData.get('size') as string || '0');
 
     if (!file || !conversationId || !fileName || !mimeType) {
-      return NextResponse.json(
-        { error: 'file, conversationId, fileName und mimeType erforderlich' },
-        { status: 400 },
-      );
+      return apiError(request, 'MEDIA_FILE_INVALID_REQUEST', 400);
     }
 
     // Membership prüfen
@@ -30,15 +28,14 @@ export async function POST(request: NextRequest) {
       where: { conversationId_userId: { conversationId, userId: auth.userId } },
     });
     if (!participant || participant.leftAt) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'MEDIA_ACCESS_DENIED', 403);
     }
 
     // Kein MIME-Check (E2E-Blob ist opak). Nur Größen-Limit.
     if (file.size > MAX_SIZE) {
-      return NextResponse.json(
-        { error: `Datei zu groß (max ${Math.round(MAX_SIZE / 1024 / 1024)}MB)` },
-        { status: 413 },
-      );
+      return apiError(request, 'MEDIA_FILE_TOO_LARGE', 413, {
+        max: Math.round(MAX_SIZE / 1024 / 1024),
+      });
     }
 
     const fileId = uuidv4();
@@ -49,8 +46,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: { fileId, fileName, mimeType, size } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Datei-Upload fehlgeschlagen');
+    return handleRouteError(request, err, 'Datei-Upload fehlgeschlagen');
   }
 }

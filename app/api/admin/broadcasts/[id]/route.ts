@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAdminApi, adminUnauthorizedResponse } from '@/lib/admin-auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // GET /api/admin/broadcasts/[id] — Detail für die aufklappbare Historie:
 // Volltext + Link + Empfängerliste mit Gelesen-/Entfernt-Status pro User.
@@ -37,7 +38,7 @@ export async function GET(
     });
 
     if (!broadcast) {
-      return NextResponse.json({ error: 'Ankündigung nicht gefunden' }, { status: 404 });
+      return apiError(request, 'ADMIN_BROADCAST_NOT_FOUND', 404);
     }
 
     return NextResponse.json({
@@ -60,8 +61,8 @@ export async function GET(
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'AdminUnauthorized') {
-      return adminUnauthorizedResponse();
+      return adminUnauthorizedResponse(request);
     }
-    return handleRouteError(err, 'Ankündigung konnte nicht geladen werden');
+    return handleRouteError(request, err, 'Ankündigung konnte nicht geladen werden');
   }
 }

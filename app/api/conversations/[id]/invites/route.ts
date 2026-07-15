@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
 import { checkGroupRole } from '@/lib/group-permissions';
 import { createGroupInvites, isHistoryShare } from '@/lib/group-invites';
+import { apiError } from '@/lib/i18n';
 import type { HistoryShare } from '@prisma/client';
 
 // POST /api/conversations/[id]/invites — Mitglieder einladen (ersetzt Member-Add).
@@ -14,21 +15,21 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
     const body = await request.json();
 
     // Nicht-Array → 400 (wie Broadcast-Härtung: eine malformte Anfrage darf NICHT
     // still zu „lade alle" o. ä. degradieren).
     if (!Array.isArray(body.userIds)) {
-      return NextResponse.json({ error: 'userIds erforderlich' }, { status: 400 });
+      return apiError(request, 'GROUP_INVALID_REQUEST', 400);
     }
     if (body.userIds.some((id: unknown) => typeof id !== 'string')) {
-      return NextResponse.json({ error: 'userIds dürfen nur Strings sein' }, { status: 400 });
+      return apiError(request, 'GROUP_INVALID_REQUEST', 400);
     }
     const userIds: string[] = body.userIds;
     if (userIds.length === 0) {
-      return NextResponse.json({ error: 'userIds erforderlich' }, { status: 400 });
+      return apiError(request, 'GROUP_INVALID_REQUEST', 400);
     }
 
     const historyShare: HistoryShare = isHistoryShare(body.historyShare)
@@ -37,13 +38,13 @@ export async function POST(
 
     const conversation = await prisma.conversation.findUnique({ where: { id: conversationId } });
     if (!conversation || conversation.type !== 'GROUP') {
-      return NextResponse.json({ error: 'Gruppe nicht gefunden' }, { status: 404 });
+      return apiError(request, 'GROUP_NOT_FOUND', 404);
     }
 
     // Berechtigung: Admin ODER Moderator dürfen einladen (bestehende Add-Matrix).
     const perm = await checkGroupRole(conversationId, auth.userId, 'MODERATOR');
     if (!perm.ok) {
-      return NextResponse.json({ error: perm.error }, { status: perm.status });
+      return apiError(request, perm.code, perm.status);
     }
 
     // Geteilte Invite-Logik (Filter/Upsert/Emit/Push) — identisch zur Gründung (Spec §0.4).
@@ -58,9 +59,9 @@ export async function POST(
     return NextResponse.json({ data: { invited } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Einladung fehlgeschlagen');
+    return handleRouteError(request, err, 'Einladung fehlgeschlagen');
   }
 }
 
@@ -72,7 +73,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
 
     // Nur aktive Mitglieder.
@@ -80,7 +81,7 @@ export async function GET(
       where: { conversationId_userId: { conversationId, userId: auth.userId } },
     });
     if (!participant || participant.leftAt) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'CONV_FORBIDDEN', 403);
     }
 
     const pending = await prisma.groupInvite.findMany({
@@ -132,8 +133,8 @@ export async function GET(
     return NextResponse.json({ data: { invites, pendingShares } });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Einladungen konnten nicht geladen werden');
+    return handleRouteError(request, err, 'Einladungen konnten nicht geladen werden');
   }
 }

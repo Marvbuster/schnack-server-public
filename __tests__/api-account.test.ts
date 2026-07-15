@@ -34,6 +34,19 @@ async function authedApi(path: string, options?: RequestInit) {
   });
 }
 
+// Token-Widerruf (Audit #16): E-Mail-/Passwort-Change bumpt `tokenVersion` → der bisherige
+// Access-Token ist danach REVOKED (das ist das Feature). Für Folge-Tests neu einloggen.
+async function reauth(email: string, password: string): Promise<string> {
+  const { status, data } = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+  if (status !== 200 || !data?.data?.token) {
+    throw new Error(`reauth failed: ${status} ${JSON.stringify(data)}`);
+  }
+  return data.data.token;
+}
+
 describe('Account Email & Password API', () => {
   beforeAll(async () => {
     const created = await createUserViaInvite(BASE_URL, {
@@ -53,7 +66,7 @@ describe('Account Email & Password API', () => {
       body: JSON.stringify({ newEmail: 'nope', currentPassword: TEST_PASSWORD }),
     });
     expect(status).toBe(400);
-    expect(data.error).toBe('Ungültige Email-Adresse');
+    expect(data.code).toBe('ACCOUNT_EMAIL_INVALID');
   });
 
   it('PATCH /api/users/me/email — rejects wrong current password', async () => {
@@ -62,7 +75,7 @@ describe('Account Email & Password API', () => {
       body: JSON.stringify({ newEmail: NEW_EMAIL, currentPassword: 'WrongPass1' }),
     });
     expect(status).toBe(401);
-    expect(data.error).toBe('Aktuelles Passwort ist falsch');
+    expect(data.code).toBe('ACCOUNT_CURRENT_PASSWORD_WRONG');
   });
 
   it('PATCH /api/users/me/email — rejects same email', async () => {
@@ -71,7 +84,7 @@ describe('Account Email & Password API', () => {
       body: JSON.stringify({ newEmail: TEST_EMAIL, currentPassword: TEST_PASSWORD }),
     });
     expect(status).toBe(400);
-    expect(data.error).toBe('Das ist bereits deine Email-Adresse');
+    expect(data.code).toBe('ACCOUNT_EMAIL_UNCHANGED');
   });
 
   it('PATCH /api/users/me/email — rejects without token', async () => {
@@ -98,7 +111,7 @@ describe('Account Email & Password API', () => {
       body: JSON.stringify({ currentPassword: TEST_PASSWORD }),
     });
     expect(status).toBe(400);
-    expect(data.error).toBe('Ungültige Email-Adresse');
+    expect(data.code).toBe('ACCOUNT_EMAIL_INVALID');
   });
 
   it('PATCH /api/users/me/email — email validation runs before password check', async () => {
@@ -109,7 +122,7 @@ describe('Account Email & Password API', () => {
       body: JSON.stringify({ newEmail: 'still-bad', currentPassword: 'WrongPass1' }),
     });
     expect(status).toBe(400);
-    expect(data.error).toBe('Ungültige Email-Adresse');
+    expect(data.code).toBe('ACCOUNT_EMAIL_INVALID');
   });
 
   it('PATCH /api/users/me/email — changes email', async () => {
@@ -123,6 +136,9 @@ describe('Account Email & Password API', () => {
     expect(data.data.name).toBe(TEST_NAME);
     // UserResponse select — no password leak
     expect(data.data.password).toBeUndefined();
+    // E-Mail-Change hat tokenVersion gebumpt → alter Token revoked; für die Folge-Tests
+    // (die weiter authedApi nutzen) mit der neuen E-Mail neu einloggen (Passwort noch alt).
+    authToken = await reauth(NEW_EMAIL, TEST_PASSWORD);
   });
 
   it('PATCH /api/users/me/email — rejects already-registered email', async () => {
@@ -133,7 +149,7 @@ describe('Account Email & Password API', () => {
       body: JSON.stringify({ newEmail: other, currentPassword: TEST_PASSWORD }),
     });
     expect(status).toBe(409);
-    expect(data.error).toBe('Diese Email ist bereits registriert');
+    expect(data.code).toBe('ACCOUNT_EMAIL_TAKEN');
   });
 
   // PATCH /api/users/me/password
@@ -161,7 +177,7 @@ describe('Account Email & Password API', () => {
       body: JSON.stringify({ currentPassword: 'WrongPass1', newPassword: NEW_PASSWORD }),
     });
     expect(status).toBe(401);
-    expect(data.error).toBe('Aktuelles Passwort ist falsch');
+    expect(data.code).toBe('ACCOUNT_CURRENT_PASSWORD_WRONG');
   });
 
   it('PATCH /api/users/me/password — rejects weak new password', async () => {
@@ -205,7 +221,7 @@ describe('Account Email & Password API', () => {
       body: JSON.stringify({ currentPassword: TEST_PASSWORD, newPassword: TEST_PASSWORD }),
     });
     expect(status).toBe(400);
-    expect(data.error).toBe('Neues Passwort muss sich vom alten unterscheiden');
+    expect(data.code).toBe('ACCOUNT_PASSWORD_UNCHANGED');
   });
 
   it('PATCH /api/users/me/password — changes password', async () => {

@@ -24,8 +24,8 @@ export async function GET(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'AdminUnauthorized') {
-      return adminUnauthorizedResponse();
+      return adminUnauthorizedResponse(request);
     }
-    return handleRouteError(err, 'Fehler beim Laden der Statistiken');
+    return handleRouteError(request, err, 'Fehler beim Laden der Statistiken');
   }
 }

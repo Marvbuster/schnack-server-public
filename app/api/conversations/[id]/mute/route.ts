@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
 import { handleRouteError } from '@/lib/route-utils';
+import { apiError } from '@/lib/i18n';
 
 // PATCH: Chat stummschalten / Stummschaltung aufheben (specs/mute-conversation.md §3).
 //   Body: { mutedUntil: <ISO> | null }  — null = aufheben.
@@ -12,7 +13,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = requireAuth(request);
+    const auth = await requireAuth(request);
     const { id: conversationId } = await params;
 
     // Body muss valides JSON sein und das Feld `mutedUntil` EXPLIZIT tragen (null = aufheben).
@@ -21,10 +22,10 @@ export async function PATCH(
     try {
       body = await request.json();
     } catch {
-      return NextResponse.json({ error: 'Ungültiger Body' }, { status: 400 });
+      return apiError(request, 'CONV_INVALID_REQUEST', 400);
     }
     if (typeof body !== 'object' || body === null || !('mutedUntil' in body)) {
-      return NextResponse.json({ error: 'mutedUntil fehlt' }, { status: 400 });
+      return apiError(request, 'CONV_INVALID_REQUEST', 400);
     }
     const raw = (body as { mutedUntil: unknown }).mutedUntil;
 
@@ -32,14 +33,14 @@ export async function PATCH(
     let mutedUntil: Date | null = null;
     if (raw !== null) {
       if (typeof raw !== 'string') {
-        return NextResponse.json({ error: 'mutedUntil muss ISO-String oder null sein' }, { status: 400 });
+        return apiError(request, 'CONV_INVALID_REQUEST', 400);
       }
       const parsed = new Date(raw);
       if (Number.isNaN(parsed.getTime())) {
-        return NextResponse.json({ error: 'Ungültiges Datum' }, { status: 400 });
+        return apiError(request, 'CONV_INVALID_REQUEST', 400);
       }
       if (parsed.getTime() <= Date.now()) {
-        return NextResponse.json({ error: 'mutedUntil muss in der Zukunft liegen' }, { status: 400 });
+        return apiError(request, 'CONV_INVALID_REQUEST', 400);
       }
       mutedUntil = parsed;
     }
@@ -50,7 +51,7 @@ export async function PATCH(
       select: { id: true },
     });
     if (!participant) {
-      return NextResponse.json({ error: 'Kein Zugriff' }, { status: 403 });
+      return apiError(request, 'CONV_FORBIDDEN', 403);
     }
 
     await prisma.conversationParticipant.update({
@@ -68,8 +69,8 @@ export async function PATCH(
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Unauthorized') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return apiError(request, 'AUTH_UNAUTHORIZED', 401);
     }
-    return handleRouteError(err, 'Stummschaltung konnte nicht geändert werden');
+    return handleRouteError(request, err, 'Stummschaltung konnte nicht geändert werden');
   }
 }

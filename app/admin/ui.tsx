@@ -1,13 +1,19 @@
 import type { ReactNode } from 'react';
+import { DEFAULT_LOCALE, type Locale } from '@/lib/i18n/locale';
+import { tUi } from '@/lib/i18n/ui';
 
 // ============================================================================
 // Schnack Admin — Shared UI-Kit (Server Components, reine Präsentation)
 // Kein 'use client', keine Hooks, keine Fetches. Alle Props serialisierbar.
 // Styling-Tokens: bg-neutral-950/900, border-neutral-800, blue-600/500-Akzent.
+//
+// i18n: Präsentations-eigene Texte (Empty-States, aria-Labels) + Zahlenformate
+// laufen über eine optionale `locale`-Prop (Default DE). Fachtexte (Titel,
+// Labels, Badge-Inhalte) kommen weiter fertig übersetzt von den Aufrufern.
 // ============================================================================
 
-const num = (v: string | number): string =>
-  typeof v === 'number' ? v.toLocaleString('de-DE') : v;
+const num = (v: string | number, locale: Locale = DEFAULT_LOCALE): string =>
+  typeof v === 'number' ? v.toLocaleString(locale) : v;
 
 // ---------------------------------------------------------------------------
 // 1.1 PageHeader
@@ -66,12 +72,14 @@ export function StatTile({
   hint,
   tone = 'default',
   icon,
+  locale = DEFAULT_LOCALE,
 }: {
   label: string;
   value: string | number;
   hint?: string;
   tone?: 'default' | 'positive' | 'accent';
   icon?: ReactNode;
+  locale?: Locale;
 }) {
   return (
     <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex flex-col gap-1">
@@ -79,7 +87,7 @@ export function StatTile({
         <span className="text-sm text-neutral-400">{label}</span>
         {icon && <span className="text-neutral-600">{icon}</span>}
       </div>
-      <span className="text-2xl font-bold text-white tabular-nums">{num(value)}</span>
+      <span className="text-2xl font-bold text-white tabular-nums">{num(value, locale)}</span>
       {hint && <span className={`text-xs mt-1 ${HINT_TONE[tone]}`}>{hint}</span>}
     </div>
   );
@@ -88,14 +96,22 @@ export function StatTile({
 // ---------------------------------------------------------------------------
 // 1.4 SectionHeader
 // ---------------------------------------------------------------------------
-export function SectionHeader({ title, count }: { title: string; count?: number }) {
+export function SectionHeader({
+  title,
+  count,
+  locale = DEFAULT_LOCALE,
+}: {
+  title: string;
+  count?: number;
+  locale?: Locale;
+}) {
   return (
     <h3 className="text-sm font-semibold text-neutral-300 uppercase tracking-wide mb-3">
       {title}
       {count !== undefined && (
         <span className="text-neutral-500 font-normal">
           {' '}
-          ({count.toLocaleString('de-DE')})
+          ({count.toLocaleString(locale)})
         </span>
       )}
     </h3>
@@ -163,7 +179,13 @@ export function PlatformBadge({
 // ---------------------------------------------------------------------------
 // 1.6 OnlineDot
 // ---------------------------------------------------------------------------
-export function OnlineDot({ online }: { online: boolean }) {
+export function OnlineDot({
+  online,
+  locale = DEFAULT_LOCALE,
+}: {
+  online: boolean;
+  locale?: Locale;
+}) {
   return (
     <span
       className={
@@ -171,7 +193,7 @@ export function OnlineDot({ online }: { online: boolean }) {
           ? 'inline-block w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px] shadow-emerald-400/50'
           : 'inline-block w-2 h-2 rounded-full bg-neutral-700'
       }
-      aria-label={online ? 'Online' : 'Offline'}
+      aria-label={tUi(locale, online ? 'admin.common.online' : 'admin.common.offline')}
     />
   );
 }
@@ -205,15 +227,17 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
 export function BarChart({
   data,
   formatValue,
+  locale = DEFAULT_LOCALE,
 }: {
   data: { label: string; value: number }[];
   formatValue?: (v: number) => string;
+  locale?: Locale;
 }) {
-  const fmt = formatValue ?? ((v: number) => v.toLocaleString('de-DE'));
+  const fmt = formatValue ?? ((v: number) => v.toLocaleString(locale));
   const max = Math.max(1, ...data.map((d) => d.value));
 
   if (data.length === 0) {
-    return <EmptyState title="Keine Daten vorhanden." />;
+    return <EmptyState title={tUi(locale, 'admin.common.no_data')} />;
   }
 
   return (
@@ -249,13 +273,15 @@ export function BarChart({
 // ---------------------------------------------------------------------------
 export function VBarChart({
   data,
+  locale = DEFAULT_LOCALE,
 }: {
   data: { label: string; value: number; title?: string }[];
+  locale?: Locale;
 }) {
   const max = Math.max(1, ...data.map((d) => d.value));
 
   if (data.length === 0) {
-    return <EmptyState title="Keine Daten vorhanden." />;
+    return <EmptyState title={tUi(locale, 'admin.common.no_data')} />;
   }
 
   return (
@@ -266,7 +292,7 @@ export function VBarChart({
           <div
             key={`${d.label}-${i}`}
             className="flex-1 flex flex-col items-center gap-1 group"
-            title={d.title ?? `${d.label}: ${d.value.toLocaleString('de-DE')}`}
+            title={d.title ?? `${d.label}: ${d.value.toLocaleString(locale)}`}
           >
             <div className="w-full flex items-end h-full">
               <div
@@ -297,14 +323,16 @@ export const CHART_COLORS = [
 export function Donut({
   segments,
   size = 132,
+  locale = DEFAULT_LOCALE,
 }: {
   segments: { label: string; value: number; color: string }[];
   size?: number;
+  locale?: Locale;
 }) {
   const total = segments.reduce((s, seg) => s + seg.value, 0);
 
   if (total === 0) {
-    return <EmptyState title="Keine Daten vorhanden." />;
+    return <EmptyState title={tUi(locale, 'admin.common.no_data')} />;
   }
 
   // Kumulierte Prozent-Stops für conic-gradient.
@@ -340,7 +368,7 @@ export function Donut({
             />
             <span className="text-xs text-neutral-400">{seg.label}</span>
             <span className="text-xs text-neutral-300 tabular-nums">
-              {seg.value.toLocaleString('de-DE')}
+              {seg.value.toLocaleString(locale)}
             </span>
           </li>
         ))}
