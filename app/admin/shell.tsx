@@ -24,7 +24,7 @@ function Icon({ path }: { path: string }) {
 }
 
 // Nav-Labels als i18n-Keys (Auflösung im Render via useUiI18n).
-const NAV_ITEMS: { href: string; labelKey: UiKey; icon: string }[] = [
+const NAV_ITEMS: { href: string; labelKey: UiKey; icon: string; external?: boolean }[] = [
   {
     href: '/admin',
     labelKey: 'admin.nav.dashboard',
@@ -44,6 +44,14 @@ const NAV_ITEMS: { href: string; labelKey: UiKey; icon: string }[] = [
     href: '/admin/broadcasts',
     labelKey: 'admin.nav.broadcast',
     icon: 'M3 11v2l7 3V8l-7 3Zm7 3 8 4V6l-8 5m8-5a3 3 0 0 1 0 6',
+  },
+  {
+    // Standalone-HTML (Route-Handler, kein RSC) → als <a> gerendert,
+    // damit Next-Link-Prefetch nicht gegen die Nicht-RSC-Antwort läuft.
+    href: '/admin/docs',
+    labelKey: 'admin.nav.docs',
+    icon: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z',
+    external: true,
   },
 ];
 
@@ -79,6 +87,18 @@ export function AdminShell({ email, children }: { email: string; children: React
         <nav className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-1">
           {NAV_ITEMS.map((item) => {
             const active = isActive(pathname, item.href);
+            if (item.external) {
+              return (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors text-neutral-400 hover:text-white hover:bg-neutral-800"
+                >
+                  <Icon path={item.icon} />
+                  <span>{t(item.labelKey)}</span>
+                </a>
+              );
+            }
             return (
               <Link
                 key={item.href}

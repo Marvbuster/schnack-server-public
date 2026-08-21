@@ -66,9 +66,18 @@ COPY --from=builder /app/public ./public
 # und serviert es unter /app — ohne diese Zeile 404't der Web-Client.
 COPY --from=builder /app/web/dist ./web/dist
 COPY --from=builder /app/server.js ./server.js
+# next.config.ts wird zur LAUFZEIT vom Custom-Server (next({...}) in server.js) geladen.
+# rewrites/headers stecken zwar im .next-Manifest, aber experimental.* (z.B.
+# proxyClientMaxBodySize für den Upload-Body-Puffer) liest Next erst zur Laufzeit aus
+# der Config — ohne diese Datei fällt es auf Defaults zurück (Uploads @10MB abgeschnitten).
+# Next transpiliert .ts via gebündeltem SWC, das typescript-Paket ist dafür NICHT nötig.
+COPY --from=builder /app/next.config.ts ./next.config.ts
 # server.js läuft als rohe Quelle und importiert lib/rate-limit.js zur Laufzeit.
 COPY --from=builder /app/lib ./lib
 COPY --from=builder /app/prisma ./prisma
+# OpenAPI-Spec: /api/admin/docs/spec liest docs/openapi.yaml zur LAUFZEIT vom
+# Dateisystem (Swagger-UI unter /admin/docs) — ohne diese Zeile 500t die Route.
+COPY --from=builder /app/docs ./docs
 # Idempotenter Admin-Bootstrap (plain JS, läuft beim Start nach migrate deploy).
 COPY --from=builder /app/scripts/bootstrap-admin.cjs ./scripts/bootstrap-admin.cjs
 

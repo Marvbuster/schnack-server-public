@@ -20,6 +20,7 @@ const de = {
   'admin.nav.users': 'Benutzer',
   'admin.nav.invites': 'Einladungen',
   'admin.nav.broadcast': 'Broadcast',
+  'admin.nav.docs': 'API-Doku',
   'admin.nav.logout': 'Abmelden',
 
   // --- Geteilte Admin-Labels (Tabellen-Header, Formular-Labels, Buttons) ---
@@ -207,6 +208,7 @@ const en: Record<AdminKey, string> = {
   'admin.nav.users': 'Users',
   'admin.nav.invites': 'Invites',
   'admin.nav.broadcast': 'Broadcast',
+  'admin.nav.docs': 'API Docs',
   'admin.nav.logout': 'Log out',
 
   'admin.common.name': 'Name',
@@ -383,6 +385,7 @@ const fr: Record<AdminKey, string> = {
   'admin.nav.users': 'Utilisateurs',
   'admin.nav.invites': 'Invitations',
   'admin.nav.broadcast': 'Diffusion',
+  'admin.nav.docs': 'Docs API',
   'admin.nav.logout': 'Se déconnecter',
 
   'admin.common.name': 'Nom',
