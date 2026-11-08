@@ -232,7 +232,7 @@ export async function shareImage(
   try {
     const form = new FormData();
     form.set('conversationId', conv.id);
-    form.set('file', new Blob([blobWire]), 'blob.enc');
+    form.set('file', new Blob([new Uint8Array(blobWire)]), 'blob.enc');
     const res = await api<any>('/api/upload/image', { method: 'POST', token: sender.token, body: form });
     uploadedImageId = res?.imageId ?? res?.id ?? null;
   } catch {

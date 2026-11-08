@@ -771,7 +771,7 @@ describe('fcm push request shape & E2E payload', () => {
     // sinnlose Delivered-POSTs mit Leerstring auslösen lassen → Feld weglassen.
     const fetchMock = await sendOk({ title: 'T', body: 'B', conversationId: 'c-1' });
     const pushCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('messages:send'))!;
-    const body = JSON.parse((pushCall[1] as unknown as RequestInit).body as string);
+    const body = JSON.parse(((pushCall as unknown[])[1] as RequestInit).body as string);
     expect(body.message.data).toEqual({
       conversationId: 'c-1',
       senderId: '',
@@ -783,7 +783,7 @@ describe('fcm push request shape & E2E payload', () => {
   it('E2E: FCM body never contains plaintext-secret fields', async () => {
     const fetchMock = await sendOk(PAYLOAD);
     const pushCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('messages:send'))!;
-    const raw = (pushCall[1] as RequestInit).body as string;
+    const raw = ((pushCall as unknown[])[1] as RequestInit).body as string;
     expect(raw).not.toMatch(/password|passwordHash|privateKey|private_key|ciphertext|encryptedContent|mediaKey|aesKey/i);
     vi.unstubAllGlobals();
   });
@@ -920,7 +920,7 @@ describe('apns generateJWT — signed token internals', () => {
     expect(createSignMock).toHaveBeenCalledWith('SHA256');
 
     // sign() options object — kills 68:28 ({}) and 68:48 (dsaEncoding "")
-    const signOpts = signer.sign.mock.calls[0][0] as { key: string; dsaEncoding: string };
+    const signOpts = (signer.sign.mock.calls[0] as unknown[])[0] as { key: string; dsaEncoding: string };
     expect(signOpts).toMatchObject({ dsaEncoding: 'ieee-p1363' });
     // base64-decoded key (kills 37:38 base64→"") — APNS_KEY_BASE64 decodes to this
     expect(signOpts.key).toBe('-----PRIVATE KEY-----');
@@ -1325,7 +1325,7 @@ describe('fcm content preview (opt-in data fields)', () => {
     const fcm = await loadFcm();
     await fcm.sendFCM('device-tok', payload as never);
     const pushCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('messages:send'))!;
-    const body = JSON.parse((pushCall[1] as unknown as RequestInit).body as string);
+    const body = JSON.parse(((pushCall as unknown[])[1] as RequestInit).body as string);
     vi.unstubAllGlobals();
     return body;
   }
@@ -1535,7 +1535,7 @@ describe('fcm push request — android fields, method, success log', () => {
     const { fcm, fetchMock } = await pushOk();
     await fcm.sendFCM('device-tok', PAYLOAD);
     const pushCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('messages:send'))!;
-    const init = pushCall[1] as RequestInit;
+    const init = (pushCall as unknown[])[1] as RequestInit;
     const body = JSON.parse(init.body as string);
     // kills 111:18 (sound ""), 122:17 (method ""), 125:27 (Content-Type "")
     expect(body.message.android.notification.sound).toBe('default');
@@ -1646,7 +1646,7 @@ describe('fcm notificationSound (silent delivery)', () => {
     const fcm = await loadFcm();
     await fcm.sendFCM('device-tok', payload as never);
     const pushCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('messages:send'))!;
-    const body = JSON.parse((pushCall[1] as unknown as RequestInit).body as string);
+    const body = JSON.parse(((pushCall as unknown[])[1] as RequestInit).body as string);
     vi.unstubAllGlobals();
     return body;
   }
