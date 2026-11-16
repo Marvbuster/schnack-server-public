@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+// Live-Suite gegen den Dev-Server (:3003). Ohne Server übersprungen, wie die e2e-Suites.
+import { describeE2E } from './e2e/engine/server';
 import { createUserViaInvite } from './helpers/invite';
 
 // Integration tests — require running server: docker-compose up -d && npm run dev (PORT 3003)
@@ -43,7 +45,7 @@ async function register(label: string) {
   return { token: created.token, id: created.user.id };
 }
 
-describe('Conversations + Messages API', () => {
+describeE2E('Conversations + Messages API', () => {
   beforeAll(async () => {
     // Parallel anlegen: 4 Accounts über den Invite-Flow (Prisma-Insert + redeem + login).
     const [robin, anna, max, ben] = await Promise.all([

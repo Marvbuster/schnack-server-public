@@ -14,9 +14,9 @@ COPY . .
 # Telemetry deaktivieren
 RUN npx next telemetry disable
 
-# Build-time Dummy: löst nur env("DATABASE_URL") im Prisma-Schema auf — validate/
-# generate/next build verbinden sich NICHT zur DB. Echte URL kommt zur Laufzeit.
-ENV DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=public"
+# Prisma 7 lädt prisma.config.ts schon beim Validieren und Generieren, die
+# verlangt eine DATABASE_URL. Nur Builder-Stage, zur Laufzeit setzt Coolify sie.
+ENV DATABASE_URL="postgresql://dummy:dummy@localhost:5432/dummy"
 
 # Schema validieren
 RUN npx prisma validate
@@ -52,10 +52,10 @@ ENV NODE_ENV=production
 COPY package*.json ./
 RUN npm ci --omit=dev
 
-# Prisma aus Builder (Client + CLI für migrate deploy)
+# Generierter Prisma-Client aus dem Builder. Die CLI für migrate deploy ist seit
+# Prisma 7 eine normale Dependency und kommt mit npm ci: Ihr Abhängigkeitsbaum ist
+# zu groß, um ihn wie früher einzeln aus dem Builder zu kopieren.
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
-COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
 
 # Built App + Source für server.js
 COPY --from=builder /app/.next ./.next
@@ -75,6 +75,7 @@ COPY --from=builder /app/next.config.ts ./next.config.ts
 # server.js läuft als rohe Quelle und importiert lib/rate-limit.js zur Laufzeit.
 COPY --from=builder /app/lib ./lib
 COPY --from=builder /app/prisma ./prisma
+COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 # OpenAPI-Spec: /api/admin/docs/spec liest docs/openapi.yaml zur LAUFZEIT vom
 # Dateisystem (Swagger-UI unter /admin/docs) — ohne diese Zeile 500t die Route.
 COPY --from=builder /app/docs ./docs

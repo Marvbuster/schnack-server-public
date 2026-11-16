@@ -26,6 +26,7 @@ import {
   markRead,
   assertIsCiphertext,
   runCryptoSelfTest,
+  VECTORS_AVAILABLE,
   type Conversation,
 } from './engine';
 
@@ -39,7 +40,7 @@ function row(list: any[], id: string) {
 // Server-independent anchor: the reference crypto reproduces V7 (AES-GCM wire) +
 // V8 (legacy-ECDH SK) from specs/x3dh-vectors.json. Runs even when the server is down.
 describe('reference crypto self-test (server-independent)', () => {
-  it('reproduces V7 + V8 vectors', () => {
+  it.skipIf(!VECTORS_AVAILABLE)('reproduces V7 + V8 vectors', () => {
     const r = runCryptoSelfTest();
     expect(r.ok).toBe(true);
     expect(r.v7).toBe(true);

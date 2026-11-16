@@ -6,6 +6,7 @@ import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
 import dotenv from "dotenv";
 import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { createRateLimiter, clientIp } from "./lib/rate-limit.js";
 import { joinActiveConversationRooms } from "./lib/socket-rooms.js";
 // 1:1 WebRTC-Call-Signaling (specs/video-calls.md). Beide Module liegen unter
@@ -18,7 +19,7 @@ import { createLocationModule } from "./lib/location-live.js";
 
 dotenv.config({ path: '.env.local' });
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 const dev = process.env.NODE_ENV !== "production";
 const hostname = "0.0.0.0";
 const port = parseInt(process.env.PORT || "3000");

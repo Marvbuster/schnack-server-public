@@ -23,6 +23,10 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // engine -> e2e -> __tests__ -> schnack-server -> <repo root> -> specs
 export const VECTORS_PATH = path.resolve(HERE, '../../../../specs/x3dh-vectors.json');
+// specs/ liegt im Workspace (schnack-master), nicht in diesem Repo. Fehlt der Ordner,
+// etwa in einem Einzel-Klon des Server-Repos, werden die Vektor-Tests übersprungen.
+export const VECTORS_AVAILABLE = fs.existsSync(VECTORS_PATH);
+if (!VECTORS_AVAILABLE) console.warn(`[vectors] ${VECTORS_PATH} fehlt, KAT-Self-Tests übersprungen (specs/ ist Workspace-Sibling).`);
 
 // ---- Crypto contract constants (legacy-ECDH = active path) ----
 export const HKDF_SALT = 'schnack-e2e-v1';

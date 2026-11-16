@@ -34,6 +34,7 @@ import {
   markRead,
   assertIsCiphertext,
   runCryptoSelfTest,
+  VECTORS_AVAILABLE,
   api,
   type Conversation,
 } from './engine';
@@ -49,7 +50,7 @@ const TEST_TIMEOUT = 20000;
  * Layer-1 vectors (V7 wire + V8 legacy-ECDH SK) before we trust it to drive scenarios.
  */
 describe('Presence/push suite — reference crypto guard (V7 + V8)', () => {
-  it('runCryptoSelfTest reproduces V7 + V8 bit-exactly', () => {
+  it.skipIf(!VECTORS_AVAILABLE)('runCryptoSelfTest reproduces V7 + V8 bit-exactly', () => {
     const r = runCryptoSelfTest();
     expect(r.ok).toBe(true);
     expect(r.v7).toBe(true);

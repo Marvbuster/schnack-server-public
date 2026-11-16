@@ -24,7 +24,12 @@ import path from 'node:path';
  */
 
 const VECTORS_PATH = path.resolve(__dirname, '../../specs/x3dh-vectors.json');
-const V = JSON.parse(fs.readFileSync(VECTORS_PATH, 'utf8'));
+// specs/ liegt im Workspace (schnack-master), nicht in diesem Repo. Fehlt der Ordner,
+// etwa in einem Einzel-Klon des Server-Repos, wird die Suite übersprungen statt rot.
+const VECTORS_AVAILABLE = fs.existsSync(VECTORS_PATH);
+if (!VECTORS_AVAILABLE) console.warn(`[vectors] ${VECTORS_PATH} fehlt, Interop-Vektoren übersprungen (specs/ ist Workspace-Sibling).`);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const V: any = VECTORS_AVAILABLE ? JSON.parse(fs.readFileSync(VECTORS_PATH, 'utf8')) : { privates_hex: {}, publics_b64: {} };
 
 // ---- Encoding-Helfer ----
 const b64 = (buf: Buffer): string => Buffer.from(buf).toString('base64');
@@ -89,7 +94,7 @@ for (const [k, v] of Object.entries(V.privates_hex as Record<string, string>)) p
 const pub: Record<string, Buffer> = {};
 for (const [k, v] of Object.entries(V.publics_b64 as Record<string, string>)) pub[k] = fromB64(v);
 
-describe('Interop-Vektoren (Node-Recompute-Guard / neutrale dritte Impl)', () => {
+describe.skipIf(!VECTORS_AVAILABLE)('Interop-Vektoren (Node-Recompute-Guard / neutrale dritte Impl)', () => {
   describe('Key-Material-Konsistenz', () => {
     for (const k of ['IK_A', 'EK_A', 'IK_B', 'SPK_B', 'OPK_B']) {
       it(`${k}: abgeleiteter X25519-Pubkey == publics_b64`, () => {

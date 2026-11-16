@@ -4,6 +4,7 @@
 // damit Re-Deploys ein per UI geändertes Passwort nicht zurücksetzen.
 // Plain CommonJS + nur Prod-Dependencies (@prisma/client, bcryptjs) — kein tsx nötig.
 const { PrismaClient } = require('@prisma/client');
+const { PrismaPg } = require('@prisma/adapter-pg');
 const bcrypt = require('bcryptjs');
 
 async function main() {
@@ -17,7 +18,7 @@ async function main() {
     return;
   }
 
-  const prisma = new PrismaClient();
+  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
   try {
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {

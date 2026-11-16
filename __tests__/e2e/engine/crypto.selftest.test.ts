@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   runCryptoSelfTest,
+  VECTORS_AVAILABLE,
   deriveSessionKey,
   generateIdentityKeyPair,
   encryptFor,
@@ -19,7 +20,7 @@ import {
  * universal counterpart for the scenario suite.
  */
 describe('Engine ECDH reference crypto — KAT self-test (V7 + V8)', () => {
-  it('reproduces V7 (AES-GCM wire) and V8 (legacy-ECDH SK) bit-exactly', () => {
+  it.skipIf(!VECTORS_AVAILABLE)('reproduces V7 (AES-GCM wire) and V8 (legacy-ECDH SK) bit-exactly', () => {
     const r = runCryptoSelfTest();
     expect(r.ok).toBe(true);
     expect(r.v7).toBe(true);

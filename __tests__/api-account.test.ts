@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+// Live-Suite gegen den Dev-Server (:3003). Ohne Server übersprungen, wie die e2e-Suites.
+import { describeE2E } from './e2e/engine/server';
 import { createUserViaInvite } from './helpers/invite';
 
 // Integration tests — require running server: docker-compose up -d && npm run dev
@@ -47,7 +49,7 @@ async function reauth(email: string, password: string): Promise<string> {
   return data.data.token;
 }
 
-describe('Account Email & Password API', () => {
+describeE2E('Account Email & Password API', () => {
   beforeAll(async () => {
     const created = await createUserViaInvite(BASE_URL, {
       email: TEST_EMAIL,

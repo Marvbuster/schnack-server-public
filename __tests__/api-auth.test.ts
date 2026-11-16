@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+// Live-Suite gegen den Dev-Server (:3003). Ohne Server übersprungen, wie die e2e-Suites.
+import { describeE2E } from './e2e/engine/server';
 import { createUserViaInvite } from './helpers/invite';
 
 // Integration tests — require running server: docker-compose up -d && npm run dev
@@ -31,7 +33,7 @@ async function authedApi(path: string, options?: RequestInit) {
   });
 }
 
-describe('Auth API', () => {
+describeE2E('Auth API', () => {
   // Registrierung ist invite-only: /api/auth/register ist dauerhaft deaktiviert (403).
   // Der Account, den die login/me/refresh/logout-Tests unten nutzen, wird über den
   // Invite-Flow (createUserViaInvite) angelegt — dem EINZIGEN Registrierungsweg.
@@ -226,7 +228,7 @@ describe('Auth API', () => {
   });
 });
 
-describe('Keys API', () => {
+describeE2E('Keys API', () => {
   beforeAll(async () => {
     const { data } = await api('/api/auth/login', {
       method: 'POST',
